@@ -3,7 +3,29 @@
 > **Ne bu dosya:** sertifika değil **envanter**. Ölçülen gerçek durum; "doğrulanmadı" yazan satır kusur değil, kayıt.
 > Kapanış standardı: `ScryneOS/🎯 100-Command-Center/Kapanis-Standardi.md`
 
-**Ölçüm tarihi:** 2026-11-13 (önceki: 2026-10-31)
+**Ölçüm tarihi:** 2026-11-25 (yayına hazır turu; önceki: 2026-11-13)
+
+**Yayına hazır karnesi (2026-11-25):** Kod ✅ · Ürün ✅ (fikstür x.com'da uçtan uca) · Ön yüz ✅ (vitrin: siniyor) · Belge ✅ ·
+Kapı: ağaç temiz (`.docx` meta verisi temiz), geçmişte `f8eaf91` (11-03 `gh pr merge`) gerçek e-posta kimliği ve eski
+fikstür hesabı `@gundemhaber`; geçmişi yeniden yazma kararı Scryne'da · Dış: canlı x.com'da ilk yakalama (Scryne'ın oturumu),
+Gün 7 saha turu. Bundan sonra bulunan "v2 fikirleri"ne girer.
+
+## 2026-11-25
+
+- **Fikstür hesabı:** test ve e2e fikstüründe tek gerçek görünen hesap `@gundemhaber` / "Gündem Haber" idi, manipülasyon
+  kodlarıyla etiketli; diğerleri açıkça uydurma (`@hedefhesap`, `@kaynakhesap`). `@ornekhaber` / "Örnek Haber Hesabı"
+  oldu (X adı en çok 15 karakter: ilk denenen 16 karakterlik ad ayıklayıcıda 12 testi düşürdü, kural doğru çalışıyor).
+- **Ölçüm:** eklenti `npm run check` (tsc + 26 birim + derleme) temiz; backend pytest 55; Edge E2E 15/15 (ayrı veri kökü,
+  port 8771; 8766 bu makinede Matbaa panelinde). `dist/` yeniden bu makinenin backend'ine (8770) derlendi. `npm audit` 0.
+- **Proje sistemi:** `.claude/state.json` eklendi (aşama "olduğu gibi"); oturum bağlamı artık enjekte ediliyor.
+
+## v2 fikirleri
+
+- (yok; bulunan buraya)
+
+---
+
+**Önceki ölçüm: 2026-11-13**
 **Tek cümle:** MVP yazıldı (PLAN Faz 0–5): backend yazma yolu, arşiv kuyruğu, CLI, dışa aktarımlar ve
 MV3 eklentisi; gerçek tarayıcıda fixture x.com sayfasıyla uçtan uca sınandı. Kalan tek şey canlı x.com'da
 oturum açık bir ilk yakalama ve Gün 7 saha turu.

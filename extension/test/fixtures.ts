@@ -23,22 +23,22 @@ const followButton = (restId: string, handle: string, following = false) =>
 /** Timeline row: no inline follow anchor (S1: 4/4 absent on home timeline). */
 export const timeline = `
 <article data-testid="tweet">
-  ${author("Gündem Haber", "gundemhaber", "1811111111111111111", "2026-07-14T18:03:00.000Z")}
+  ${author("Örnek Haber Hesabı", "ornekhaber", "1811111111111111111", "2026-07-14T18:03:00.000Z")}
   <div data-testid="tweetText"><span>Son dakika: köprüde trafik durdu</span></div>
 </article>`;
 
 /** Permalink of an account the viewer does not follow: inline anchor present. */
 export const permalink = `
 <article data-testid="tweet">
-  ${author("Gündem Haber", "gundemhaber", "1811111111111111111", "2026-07-14T18:03:00.000Z")}
-  ${followButton("1234567890123456789", "gundemhaber")}
+  ${author("Örnek Haber Hesabı", "ornekhaber", "1811111111111111111", "2026-07-14T18:03:00.000Z")}
+  ${followButton("1234567890123456789", "ornekhaber")}
   <div data-testid="tweetText"><span>Son dakika: köprüde trafik durdu</span></div>
 </article>`;
 
 /** A follow button for someone else (e.g. a mentioned account) must be ignored. */
 export const permalinkWrongAnchor = `
 <article data-testid="tweet">
-  ${author("Gündem Haber", "gundemhaber", "1811111111111111111", "2026-07-14T18:03:00.000Z")}
+  ${author("Örnek Haber Hesabı", "ornekhaber", "1811111111111111111", "2026-07-14T18:03:00.000Z")}
   ${followButton("44196397", "baskahesap")}
   <div data-testid="tweetText"><span>@baskahesap dedi ki</span></div>
 </article>`;
@@ -46,8 +46,8 @@ export const permalinkWrongAnchor = `
 /** Quote post: the embedded post has its own User-Name, time and text. */
 export const quoted = `
 <article data-testid="tweet">
-  ${author("Gündem Haber", "gundemhaber", "1811111111111111122", "2026-07-15T08:00:00.000Z")}
-  ${followButton("1234567890123456789", "gundemhaber")}
+  ${author("Örnek Haber Hesabı", "ornekhaber", "1811111111111111122", "2026-07-15T08:00:00.000Z")}
+  ${followButton("1234567890123456789", "ornekhaber")}
   <div data-testid="tweetText"><span>Bakın ne demiş</span></div>
   <div role="link" tabindex="0">
     <div data-testid="User-Name">
@@ -60,8 +60,8 @@ export const quoted = `
 /** Reply: "Replying to @x" line outside the text, author line and quote. */
 export const reply = `
 <article data-testid="tweet">
-  ${author("Gündem Haber", "gundemhaber", "1811111111111111133", "2026-07-16T09:30:00.000Z")}
-  ${followButton("1234567890123456789", "gundemhaber")}
+  ${author("Örnek Haber Hesabı", "ornekhaber", "1811111111111111133", "2026-07-16T09:30:00.000Z")}
+  ${followButton("1234567890123456789", "ornekhaber")}
   <div><span>Yanıt olarak: </span><a href="/hedefhesap" role="link">@hedefhesap</a></div>
   <div data-testid="tweetText"><span>Yanlış bilgi, <a href="/ucuncuhesap">@ucuncuhesap</a> da gördü</span></div>
 </article>`;
@@ -70,13 +70,13 @@ export const reply = `
 export const repost = `
 <article data-testid="tweet">
   <div><a href="/reposthesabi" role="link"><span data-testid="socialContext">Repost Hesabı yeniden yayınladı</span></a></div>
-  ${author("Gündem Haber", "gundemhaber", "1811111111111111144", "2026-07-17T11:00:00.000Z")}
+  ${author("Örnek Haber Hesabı", "ornekhaber", "1811111111111111144", "2026-07-17T11:00:00.000Z")}
   <div data-testid="tweetText"><span>Asıl gönderi</span></div>
 </article>`;
 
 /** Author's profile page: header follow button (followed account) + exact follower count. */
 export const profileHeader = (count: string) => `
-<div data-testid="UserName"><span>@gundemhaber</span></div>
-${followButton("1234567890123456789", "gundemhaber", true)}
-<a href="/gundemhaber/verified_followers"><span>${count}</span> <span>Takipçi</span></a>
+<div data-testid="UserName"><span>@ornekhaber</span></div>
+${followButton("1234567890123456789", "ornekhaber", true)}
+<a href="/ornekhaber/verified_followers"><span>${count}</span> <span>Takipçi</span></a>
 ${timeline}`;

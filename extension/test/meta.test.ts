@@ -4,7 +4,7 @@ import { buildCaptureMeta, buildEdgeBody } from "../src/content/meta";
 import { extractPost } from "../src/content/x-dom";
 import * as fx from "./fixtures";
 
-function extraction(html: string, path = "/gundemhaber/status/1811111111111111111") {
+function extraction(html: string, path = "/ornekhaber/status/1811111111111111111") {
   window.history.replaceState(null, "", path);
   document.body.innerHTML = html;
   return extractPost(document.querySelector("article")!);
@@ -17,7 +17,7 @@ describe("buildCaptureMeta", () => {
     const built = buildCaptureMeta(extraction(fx.permalink), form);
     expect(built.ok).toBe(true);
     if (!built.ok) return;
-    expect(built.value.author).toEqual({ rest_id: "1234567890123456789", handle: "gundemhaber", follower_count: null });
+    expect(built.value.author).toEqual({ rest_id: "1234567890123456789", handle: "ornekhaber", follower_count: null });
     expect(built.value.post_id).toBe("1811111111111111111");
     expect(built.value.note).toBeNull();
     expect(built.value.extraction).toMatchObject({ rest_id_method: "dom-anchor", extractor_version: "1.0.0" });
@@ -42,7 +42,7 @@ describe("buildCaptureMeta", () => {
   });
 
   it("attaches a quote as inline edge with the author as source", () => {
-    const ex = extraction(fx.quoted, "/gundemhaber/status/1811111111111111122");
+    const ex = extraction(fx.quoted, "/ornekhaber/status/1811111111111111122");
     const built = buildCaptureMeta(ex, { ...form, inlineEdge: ex.edges[0]! });
     expect(built.ok && built.value.edge).toEqual({ target_rest_id: null, target_handle: "kaynakhesap", edge_type: "quote" });
   });
@@ -62,15 +62,15 @@ describe("buildEdgeBody", () => {
     const built = buildEdgeBody(ex, { candidate, sourceRestId: "555", targetRestId: "", note: "" });
     expect(built.ok && built.value).toEqual({
       source: { rest_id: "555", handle: "reposthesabi" },
-      target: { rest_id: null, handle: "gundemhaber" },
+      target: { rest_id: null, handle: "ornekhaber" },
       edge_type: "retweet",
-      post_url: "https://x.com/gundemhaber/status/1811111111111111144",
+      post_url: "https://x.com/ornekhaber/status/1811111111111111144",
       note: null,
     });
   });
 
   it("rejects a non-numeric target id", () => {
-    const ex = extraction(fx.reply, "/gundemhaber/status/1811111111111111133");
+    const ex = extraction(fx.reply, "/ornekhaber/status/1811111111111111133");
     const built = buildEdgeBody(ex, { candidate: ex.edges[0]!, sourceRestId: "", targetRestId: "abc", note: "" });
     expect(built.ok).toBe(false);
   });

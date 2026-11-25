@@ -59,7 +59,7 @@ viewport as `-viewport.png`, and the sidecar `.json`. They are never edited; cor
 ## 4. CLI (`backend/`, backend running)
 
 ```bash
-.venv/Scripts/python.exe -m app.cli bulk-archive --handle gundemhaber --urls-file urls.txt
+.venv/Scripts/python.exe -m app.cli bulk-archive --handle ornekhaber --urls-file urls.txt
 .venv/Scripts/python.exe -m app.cli pending list              # open each, click Yakala → row completes in place
 .venv/Scripts/python.exe -m app.cli pending archive-only 42   # post was deleted before completion
 .venv/Scripts/python.exe -m app.cli archive pending           # jobs waiting for you

@@ -54,14 +54,14 @@ const page = `<!doctype html><html lang="tr"><head><meta charset="utf-8"><title>
   .media{height:160px;margin-top:10px;border-radius:12px;background:linear-gradient(135deg,#7fb3e6,#2a6db0)}
 </style></head><body><main>
 <article data-testid="tweet" id="p1" onclick="location.hash='navigated'">
-  ${author("Gündem Haber", "gundemhaber", "1811111111111111111", "2026-07-14T18:03:00.000Z")}
-  <button data-testid="1234567890123456789-follow" aria-label="Takip et @gundemhaber" style="float:right;color:#1d6fb8;background:#fff;border:1px solid #1d6fb8;border-radius:12px">Takip et</button>
+  ${author("Örnek Haber Hesabı", "ornekhaber", "1811111111111111111", "2026-07-14T18:03:00.000Z")}
+  <button data-testid="1234567890123456789-follow" aria-label="Takip et @ornekhaber" style="float:right;color:#1d6fb8;background:#fff;border:1px solid #1d6fb8;border-radius:12px">Takip et</button>
   <div data-testid="tweetText"><span>Son dakika: köprüde trafik durdu, görüntüler 2019'dan.</span></div>
   <div class="media"></div>
 </article>
 <article data-testid="tweet" id="p2">
-  ${author("Gündem Haber", "gundemhaber", "1811111111111111122", "2026-07-15T08:00:00.000Z")}
-  <button data-testid="1234567890123456789-follow" aria-label="Takip et @gundemhaber" style="float:right;color:#1d6fb8;background:#fff;border:1px solid #1d6fb8;border-radius:12px">Takip et</button>
+  ${author("Örnek Haber Hesabı", "ornekhaber", "1811111111111111122", "2026-07-15T08:00:00.000Z")}
+  <button data-testid="1234567890123456789-follow" aria-label="Takip et @ornekhaber" style="float:right;color:#1d6fb8;background:#fff;border:1px solid #1d6fb8;border-radius:12px">Takip et</button>
   <div data-testid="tweetText"><span>Bakın ne demiş</span></div>
   <div role="link" tabindex="0" class="quote">
     <div data-testid="User-Name"><span>Kaynak Hesap</span> <span>@kaynakhesap</span> <time datetime="2026-07-01T10:00:00.000Z">1 Tem</time></div>
@@ -110,7 +110,7 @@ const ctx = await chromium.launchPersistentContext(join(out, "profile"), {
 });
 await ctx.route("https://x.com/**", (route) => route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: page }));
 const tab = ctx.pages()[0] ?? (await ctx.newPage());
-await tab.goto("https://x.com/gundemhaber/status/1811111111111111111");
+await tab.goto("https://x.com/ornekhaber/status/1811111111111111111");
 await tab.waitForSelector("nit-strip", { timeout: 10000 });
 check("buttons injected on every post", (await tab.locator("nit-strip").count()) === 3);
 
