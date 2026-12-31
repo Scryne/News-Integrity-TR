@@ -2,3 +2,4 @@
 -r requirements.txt
 
 pytest>=8.2               # T7 test suite (backend/tests, tmp data dir)
+ruff>=0.15                # lint, same command in CI

@@ -11,6 +11,9 @@ Server-side sequence, one DB transaction:
 4. attach codes (validated), stamp taxonomy_version, optional inline edge;
 5. enqueue both archive jobs (not when merging — they already exist).
 
+The write lock is taken before step 1, so the merge check and the seq number
+hold until the commit.
+
 Any failure rolls the transaction back and removes only the files this request
 created; nothing half-written survives as evidence.
 """
@@ -19,22 +22,24 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from pathlib import Path
+from datetime import datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import Settings
-from app.errors import ApiError, conflict, unprocessable
+from app.db import begin_write
+from app.errors import ApiError, conflict, storage_error, unprocessable
 from app.models import Evidence, EvidenceCode
 from app.schemas.api import CaptureMeta
 from app.services import accounts, archive_queue, edges, taxonomy
 from app.services.evidence_store import (
+    BadPng,
     IntegrityError,
     WriteBatch,
     canonical_stem,
     folder_for,
-    is_png,
+    png_size,
     relative,
     sidecar_bytes,
 )
@@ -51,7 +56,7 @@ EVIDENCE_TRANSITIONS = frozenset(
 
 def transition_evidence(evidence: Evidence, target: str) -> None:
     if (evidence.status, target) not in EVIDENCE_TRANSITIONS:
-        raise conflict(f"evidence {evidence.id} cannot go from {evidence.status!r} to {target!r}")
+        raise conflict(f"kanıt {evidence.id}, {evidence.status} durumundan {target} durumuna geçemez")
     evidence.status = target
 
 
@@ -67,6 +72,8 @@ class CaptureResult:
     crop_failed: bool
     merged: bool
     edge_id: int | None
+    # captured_at is earlier than the post itself: this machine's clock is wrong.
+    clock_suspect: bool
 
     def as_dict(self) -> dict:
         return dict(self.__dict__)
@@ -77,6 +84,30 @@ def next_seq(session: Session, account_id: str) -> int:
     return (current or 0) + 1
 
 
+# Clock differences up to this much are normal.
+CLOCK_TOLERANCE_S = 120
+
+
+def _clock_suspect(posted_at: str | None, captured_at: str) -> bool:
+    if posted_at is None:
+        return False
+    ahead = datetime.fromisoformat(posted_at) - datetime.fromisoformat(captured_at)
+    return ahead.total_seconds() > CLOCK_TOLERANCE_S
+
+
+def _check_images(viewport_png: bytes, crop_png: bytes | None) -> None:
+    try:
+        name = "ekran görüntüsü"
+        width, height = png_size(viewport_png)
+        if crop_png is not None:
+            name = "kırpılmış görüntü"
+            crop_width, crop_height = png_size(crop_png)
+            if crop_width > width or crop_height > height:
+                raise BadPng("ekran görüntüsünden büyük olamaz")
+    except BadPng as exc:
+        raise unprocessable(f"{name}: {exc}") from None
+
+
 def create_capture(
     session: Session,
     settings: Settings,
@@ -85,28 +116,35 @@ def create_capture(
     viewport_png: bytes,
     crop_png: bytes | None,
 ) -> CaptureResult:
-    if not is_png(viewport_png):
-        raise unprocessable("viewport must be a PNG image")
-    if crop_png is not None and not is_png(crop_png):
-        raise unprocessable("crop must be a PNG image")
+    _check_images(viewport_png, crop_png)
 
     parsed = parse_status_url(meta.post_url)
     if parsed is None:
-        raise unprocessable("post_url must be an x.com / twitter.com /status/ permalink")
+        raise unprocessable("post_url x.com / twitter.com gönderi bağlantısı (/status/) olmalı")
     if meta.post_id is not None and meta.post_id != parsed.post_id:
-        raise unprocessable(f"post_id {meta.post_id} does not match the URL ({parsed.post_id})")
+        raise unprocessable(f"gönderi kimliği {meta.post_id}, bağlantıdakiyle ({parsed.post_id}) uyuşmuyor")
     if not same_handle(parsed.handle, meta.author.handle):
         # The permalink's path handle is the author's. A mismatch means the
         # extractor read the wrong article; refusing beats a wrong attribution.
         raise unprocessable(
-            f"author @{meta.author.handle} does not match the permalink's @{parsed.handle}"
+            f"yazar @{meta.author.handle}, bağlantıdaki (permalink) @{parsed.handle} ile uyuşmuyor"
         )
     taxonomy.validate(session, meta.category, meta.codes)
 
     rest_id = meta.author.rest_id
-    now = now_iso()
-    batch = WriteBatch()
+    batch = WriteBatch(settings.data_dir)
     try:
+        begin_write(session)
+        # After the lock: a capture that waited is stamped when it is written,
+        # so captured_at never runs backwards within an account.
+        now = now_iso()
+        accounts.check_typed_identity(
+            session,
+            rest_id,
+            meta.author.handle,
+            meta.extraction.get("rest_id_method"),
+            meta.confirm_identity,
+        )
         _, new_handle = accounts.ensure_account(session, rest_id, meta.author.handle, now)
 
         pending = session.scalars(
@@ -116,8 +154,8 @@ def create_capture(
         ).first()
         if pending is not None and pending.account_id != rest_id:
             raise conflict(
-                f"post {parsed.post_id} is queued as pending for account {pending.account_id}, "
-                f"but this capture's author is {rest_id}; resolve the CLI entry first"
+                f"gönderi {parsed.post_id}, {pending.account_id} hesabı için sırada bekliyor (kanıt "
+                f"{pending.id}); bu yakalamanın yazarı ise {rest_id}. Yazarın kimliğini denetleyin."
             )
 
         merged = pending is not None
@@ -151,14 +189,15 @@ def create_capture(
         folder = folder_for(settings.evidence_dir, evidence.phase, rest_id)
         stem = canonical_stem(rest_id, evidence.seq)
         primary_path = folder / f"{stem}.png"
+        viewport_path = None if crop_failed else folder / f"{stem}-viewport.png"
+        sidecar_path = folder / f"{stem}.json"
+        batch.announce(p for p in (primary_path, viewport_path, sidecar_path) if p is not None)
         primary_sha = batch.write(primary_path, viewport_png if crop_failed else crop_png)
         evidence.crop_failed = 1 if crop_failed else 0
         evidence.screenshot_path = relative(primary_path, settings.data_dir)
         evidence.screenshot_sha256 = primary_sha
         viewport_sha: str | None = None
-        viewport_path: Path | None = None
-        if not crop_failed:
-            viewport_path = folder / f"{stem}-viewport.png"
+        if viewport_path is not None:
             viewport_sha = batch.write(viewport_path, viewport_png)
             evidence.viewport_path = relative(viewport_path, settings.data_dir)
             evidence.viewport_sha256 = viewport_sha
@@ -210,7 +249,6 @@ def create_capture(
             },
             "extraction": dict(meta.extraction),
         }
-        sidecar_path = folder / f"{stem}.json"
         evidence.sidecar_sha256 = batch.write(sidecar_path, sidecar_bytes(sidecar))
         evidence.sidecar_path = relative(sidecar_path, settings.data_dir)
 
@@ -222,11 +260,17 @@ def create_capture(
         session.rollback()
         batch.rollback()
         logger.error("capture aborted, evidence write could not be verified: %s", exc)
-        raise ApiError(500, f"evidence write could not be verified: {exc}") from exc
+        raise ApiError(500, f"Kanıt yazımı doğrulanamadı, hiçbir şey kaydedilmedi: {exc}") from exc
+    except OSError as exc:
+        session.rollback()
+        batch.rollback()
+        logger.exception("capture aborted, evidence could not be written")
+        raise storage_error(exc) from exc
     except BaseException:
         session.rollback()
         batch.rollback()
         raise
+    batch.committed()
 
     return CaptureResult(
         evidence_id=evidence.id,
@@ -239,4 +283,5 @@ def create_capture(
         crop_failed=crop_failed,
         merged=merged,
         edge_id=edge_id,
+        clock_suspect=_clock_suspect(meta.posted_at, now),
     )

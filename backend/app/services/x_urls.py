@@ -13,13 +13,16 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 HANDLE_PATTERN = r"^[A-Za-z0-9_]{1,15}$"
-REST_ID_PATTERN = r"^\d{1,25}$"
+# ASCII digits, no leading zero: "٣", "３" and "03" would each open a second
+# account for the same person.
+REST_ID_PATTERN = r"^[1-9][0-9]{0,24}$"
 
 _STATUS_URL = re.compile(
     r"^https?://(?:www\.|mobile\.)?(?:x|twitter)\.com/"
-    r"(?P<handle>[A-Za-z0-9_]{1,15})/status(?:es)?/(?P<post_id>\d{1,25})"
+    r"(?P<handle>[A-Za-z0-9_]{1,15})/status(?:es)?/(?P<post_id>[1-9][0-9]{0,24})"
     r"(?:[/?#].*)?$",
-    re.IGNORECASE,
+    # ASCII: plain IGNORECASE lets [a-z] match "İ", "ı" and "ſ".
+    re.IGNORECASE | re.ASCII,
 )
 
 X_HOSTS = frozenset(

@@ -159,3 +159,29 @@ def test_archive_only_only_from_pending(client):
     complete_id = capture(client).json()["evidence_id"]
     assert client.post(f"/api/evidence/{complete_id}/archive-only").status_code == 409
     assert client.post("/api/evidence/9999/archive-only").status_code == 404
+
+
+def test_bulk_archive_with_nothing_queued_leaves_no_account(client):
+    body = client.post(
+        "/api/cli/bulk-archive",
+        json={"account": {"handle": "yazimhatasi", "rest_id": "777"}, "urls": _urls(1, "baskahesap")},
+    ).json()
+    assert body["created"] == [] and len(body["skipped"]) == 1
+    assert client.get("/api/accounts").json() == []
+
+
+def test_bulk_archive_known_handle_under_a_new_id_needs_confirmation(client):
+    capture(client)
+    body = {"account": {"handle": AUTHOR, "rest_id": "777"}, "urls": _urls(1)}
+    refused = client.post("/api/cli/bulk-archive", json=body)
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "identity_conflict"
+    assert client.post("/api/cli/bulk-archive", json={**body, "confirm_identity": True}).status_code == 201
+
+
+def test_bulk_archive_by_an_old_handle_is_not_a_rename(client):
+    capture(client)
+    capture(client, meta(handle="YeniAd", post_id="1811111111111111199"))
+    body = {"account": {"handle": AUTHOR, "rest_id": AUTHOR_ID}, "urls": _urls(1)}
+    assert client.post("/api/cli/bulk-archive", json=body).status_code == 201
+    account = client.get(f"/api/accounts/{AUTHOR_ID}").json()
+    assert account["current_handle"] == "YeniAd" and len(account["handle_history"]) == 2

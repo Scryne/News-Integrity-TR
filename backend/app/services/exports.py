@@ -11,15 +11,17 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 from pathlib import Path
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.db import begin_read
 from app.errors import not_found
 from app.models import Account, ArchiveJob, Edge, Evidence, EvidenceCode
 from app.services import accounts
-from app.services.evidence_store import sha256_hex
+from app.services.evidence_store import inflight_paths, sha256_file
 from app.timeutil import now_iso
 
 TIER_LABEL = {
@@ -42,6 +44,7 @@ EDGE_COLUMNS = [
 
 
 def edges_csv(session: Session) -> str:
+    begin_read(session)
     handles = dict(session.execute(select(Account.account_id, Account.current_handle)).all())
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
@@ -109,9 +112,10 @@ def evidence_dict(session: Session, ev: Evidence) -> dict:
 
 
 def case_file(session: Session, account_id: str) -> dict:
+    begin_read(session)
     account = session.get(Account, account_id)
     if account is None:
-        raise not_found(f"account {account_id}")
+        raise not_found(f"hesap {account_id}")
     rows = list(
         session.scalars(
             select(Evidence).where(Evidence.account_id == account_id).order_by(Evidence.seq)
@@ -158,28 +162,95 @@ def case_file(session: Session, account_id: str) -> dict:
 
 def _verify_file(data_dir: Path, rel: str, expected: str | None) -> str:
     path = data_dir / rel
-    if not path.is_file():
-        return "missing"
-    return "ok" if sha256_hex(path.read_bytes()) == expected else "mismatch"
+    try:
+        if not path.is_file():
+            return "missing"
+        return "ok" if sha256_file(path) == expected else "mismatch"
+    except OSError:
+        return "unreadable"
+
+
+# Sidecar key -> evidence column. Codes, files and flags are compared separately.
+_SIDECAR_FIELDS = (
+    "account_id",
+    "seq",
+    "phase",
+    "post_url",
+    "post_id",
+    "post_text",
+    "posted_at",
+    "captured_at",
+    "handle_at_capture",
+    "follower_count_at_capture",
+    "category",
+    "taxonomy_version",
+    "note",
+    "capture_source",
+)
+
+
+def _differing_fields(session: Session, data_dir: Path, ev: Evidence) -> list[str]:
+    """Where the DB row no longer says what the sealed sidecar says.
+
+    The hashes protect the files; the row itself is plain SQLite. The sidecar is
+    the write-once copy, so an edited row shows up against it.
+    """
+    try:
+        side = json.loads((data_dir / ev.sidecar_path).read_text(encoding="utf-8"))
+        files = side["files"]
+        codes = set(
+            session.scalars(select(EvidenceCode.code).where(EvidenceCode.evidence_id == ev.id))
+        )
+        differing = [name for name in _SIDECAR_FIELDS if side.get(name) != getattr(ev, name)]
+        if side.get("evidence_id") != ev.id:
+            differing.append("evidence_id")
+        if set(side.get("codes") or []) != codes:
+            differing.append("codes")
+        if bool(side.get("crop_failed")) != bool(ev.crop_failed):
+            differing.append("crop_failed")
+        if files["primary"]["sha256"] != ev.screenshot_sha256:
+            differing.append("screenshot_sha256")
+        if (files["viewport"] or {}).get("sha256") != ev.viewport_sha256:
+            differing.append("viewport_sha256")
+        return differing
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return ["sidecar"]
 
 
 def manifest(session: Session, data_dir: Path, verify: bool) -> dict:
+    # Order matters for a capture that runs meanwhile: files first, then the
+    # in-flight notes, then the rows. A file seen on disk is then either named by
+    # a note or already committed.
+    evidence_root = data_dir / "evidence"
+    on_disk = (
+        sorted(p.relative_to(data_dir).as_posix() for p in evidence_root.rglob("*") if p.is_file())
+        if verify and evidence_root.exists()
+        else []
+    )
+    writing = inflight_paths(data_dir) if verify else set()
+
+    begin_read(session)
     entries: list[dict] = []
+    record_mismatches: list[dict] = []
     tracked: set[str] = set()
     rows = session.scalars(
         select(Evidence)
-        .where(Evidence.screenshot_path.is_not(None))
+        .where(or_(Evidence.status == "complete", Evidence.screenshot_path.is_not(None)))
         .order_by(Evidence.account_id, Evidence.seq)
     )
     for ev in rows:
-        for role, rel, digest in (
+        files = [
             ("primary", ev.screenshot_path, ev.screenshot_sha256),
             ("viewport", ev.viewport_path, ev.viewport_sha256),
             ("sidecar", ev.sidecar_path, ev.sidecar_sha256),
-        ):
-            if rel is None:
+        ]
+        states: dict[str, str] = {}
+        for role, rel, digest in files:
+            # Every complete row has these files; only a failed crop has no viewport.
+            if rel is None and role == "viewport" and ev.crop_failed:
                 continue
-            tracked.add(rel)
+            if rel is not None:
+                tracked.add(rel)
             entry = {
                 "path": rel,
                 "sha256": digest,
@@ -189,22 +260,27 @@ def manifest(session: Session, data_dir: Path, verify: bool) -> dict:
                 "phase": ev.phase,
             }
             if verify:
-                entry["verify"] = _verify_file(data_dir, rel, digest)
+                entry["verify"] = states[role] = (
+                    _verify_file(data_dir, rel, digest) if rel and digest else "unrecorded"
+                )
             entries.append(entry)
+        if states.get("sidecar") == "ok":
+            differing = _differing_fields(session, data_dir, ev)
+            if differing:
+                record_mismatches.append({"evidence_id": ev.id, "fields": differing})
 
     result: dict = {"generated_at": now_iso(), "verified": verify, "entries": entries}
     if verify:
         result["mismatches"] = [e for e in entries if e["verify"] != "ok"]
-        evidence_root = data_dir / "evidence"
-        on_disk = (
-            sorted(
-                p.relative_to(data_dir).as_posix() for p in evidence_root.rglob("*") if p.is_file()
-            )
-            if evidence_root.exists()
-            else []
-        )
+        result["record_mismatches"] = record_mismatches
         # Files in the evidence tree that no row vouches for (e.g. a planted or
         # leftover file). Reported, never deleted.
-        result["untracked"] = [p for p in on_disk if p not in tracked]
-        result["all_ok"] = not result["mismatches"] and not result["untracked"]
+        result["untracked"] = [
+            p
+            for p in on_disk
+            if p not in tracked
+            and p.removesuffix(".tmp") not in writing
+            and (data_dir / p).exists()
+        ]
+        result["all_ok"] = not (result["mismatches"] or record_mismatches or result["untracked"])
     return result

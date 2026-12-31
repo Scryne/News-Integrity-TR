@@ -55,8 +55,8 @@ def payload(session: Session, vocab: Vocabulary) -> dict:
 
 def validate(session: Session, category: str, codes: list[str]) -> None:
     if session.get(Category, category) is None:
-        raise unprocessable(f"unknown category {category!r} (ADR-018: fixed seeded list)")
+        raise unprocessable(f"kod kitabında {category!r} kategorisi yok")
     known = set(session.scalars(select(TaxonomyCode.code).where(TaxonomyCode.code.in_(codes))))
     unknown = [code for code in codes if code not in known]
     if unknown:
-        raise unprocessable(f"unknown taxonomy code(s): {', '.join(unknown)}")
+        raise unprocessable(f"kod kitabında olmayan kod: {', '.join(unknown)}")

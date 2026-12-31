@@ -9,11 +9,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
 from app.config import Settings
-from app.main import create_app
 from app.models import ArchiveJob, Evidence, EvidenceCode, HandleHistory
 from app.services import evidence_store
 
-from .conftest import AUTHOR, AUTHOR_ID, capture, make_png, meta
+from .conftest import AUTHOR, AUTHOR_ID, capture, local_client, make_png, meta
 
 
 def _db(client: TestClient):
@@ -109,7 +108,7 @@ def test_rest_id_must_be_text(client):
 
 def test_phase_stamped_from_config(tmp_path):
     settings = Settings(_env_file=None, data_dir=tmp_path / "d", phase="VK2", archive_worker=False)
-    with TestClient(create_app(settings)) as client:
+    with local_client(settings) as client:
         body = capture(client).json()
         assert body["phase"] == "VK2"
         assert (settings.data_dir / "evidence" / f"VK2-{AUTHOR_ID}" / f"{AUTHOR_ID}-0001.png").exists()
@@ -118,7 +117,7 @@ def test_phase_stamped_from_config(tmp_path):
 def test_hash_mismatch_fails_loudly_and_leaves_nothing(client, settings, monkeypatch):
     monkeypatch.setattr(evidence_store, "_read_back", lambda path: b"corrupted on disk")
     response = capture(client)
-    assert response.status_code == 500 and "could not be verified" in response.text
+    assert response.status_code == 500 and "doğrulanamadı" in response.text
     folder = settings.data_dir / "evidence" / f"VK1-{AUTHOR_ID}"
     assert not folder.exists() or not any(folder.iterdir())
     with _db(client) as session:

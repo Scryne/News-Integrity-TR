@@ -12,7 +12,7 @@ temporary data dir and importing the package never touches the real DB.
 
 from __future__ import annotations
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -53,6 +53,23 @@ def build_engine(settings: Settings | None = None) -> Engine:
         echo=False,
         connect_args={"check_same_thread": False},
     )
+
+
+def begin_write(session: Session) -> None:
+    """Take SQLite's write lock before the first read of a write path.
+
+    ``seq = MAX(seq)+1``, the merge check and the status guards all read first
+    and write later. Without the lock another request can write in between, and
+    both pick the same seq. The driver only opens a transaction at the first
+    INSERT/UPDATE, so it is opened here explicitly; ``commit``/``rollback`` end
+    it as usual, and a waiting writer gets ``busy_timeout`` to take its turn.
+    """
+    session.execute(text("BEGIN IMMEDIATE"))
+
+
+def begin_read(session: Session) -> None:
+    """One consistent snapshot for an export that runs several queries."""
+    session.execute(text("BEGIN"))
 
 
 def make_session_factory(engine: Engine) -> sessionmaker[Session]:

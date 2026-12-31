@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.errors import unprocessable
 from app.models import Edge
 from app.services import accounts
-from app.services.x_urls import parse_status_url
+from app.services.x_urls import parse_status_url, same_handle
 
 
 def create_edge(
@@ -34,7 +34,12 @@ def create_edge(
 ) -> Edge:
     parsed = parse_status_url(post_url)
     if parsed is None:
-        raise unprocessable("post_url must be an x.com / twitter.com /status/ link")
+        raise unprocessable("post_url x.com / twitter.com gönderi bağlantısı (/status/) olmalı")
+    if target_rest_id == source_rest_id and not same_handle(source_handle, target_handle):
+        # Observing both would record the target's name as the author's rename.
+        raise unprocessable(
+            f"Hedef @{target_handle} için girilen kimlik, kaynak @{source_handle} hesabının kimliği."
+        )
     if not source_already_observed:
         accounts.observe(session, source_rest_id, source_handle, now, evidence_id)
     if target_rest_id is not None:

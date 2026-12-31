@@ -16,6 +16,7 @@ from __future__ import annotations
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.errors import IDENTITY_CONFLICT, conflict
 from app.models import Account, HandleHistory
 from app.services.x_urls import same_handle
 
@@ -60,6 +61,42 @@ def observe(
     if new_handle is not None:
         record_handle(session, rest_id, new_handle, now, evidence_id)
     return account
+
+
+# Methods whose id was read next to the matching @handle on the page (ADR-026).
+VERIFIED_METHODS = frozenset({"dom-anchor", "profile-header", "hovercard"})
+
+
+def check_typed_identity(
+    session: Session, rest_id: str, handle: str, method: str | None, confirmed: bool
+) -> None:
+    """Refuse a typed id that contradicts what is already on record (ADR-032).
+
+    The page self-check cannot cover a typed id. One wrong digit would either
+    append a false rename to another account's handle_history — the I5 evidence —
+    or open a second identity for the same account. Both can also be real (a
+    rename, a recycled handle), so the researcher may confirm.
+    """
+    if method in VERIFIED_METHODS or confirmed:
+        return
+    account = session.get(Account, rest_id)
+    if account is not None:
+        if handle.lower() in known_handles(session, account):
+            return
+        message = (
+            f"{rest_id} kimliği @{account.current_handle} olarak kayıtlı, @{handle} olarak hiç "
+            "görülmedi. Kimliği denetleyin; hesap gerçekten ad değiştirdiyse onaylayın."
+        )
+    else:
+        others = find_by_handle(session, handle)
+        if not others:
+            return
+        ids = ", ".join(a.account_id for a in others)
+        message = (
+            f"@{handle} daha önce {ids} kimliğiyle kaydedildi, {rest_id} ile değil. Kimliği "
+            "denetleyin; kullanıcı adı başka bir hesaba geçtiyse onaylayın."
+        )
+    raise conflict({"code": IDENTITY_CONFLICT, "message": message})
 
 
 def find_by_handle(session: Session, handle: str) -> list[Account]:

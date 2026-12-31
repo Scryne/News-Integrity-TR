@@ -92,7 +92,7 @@ def test_transient_failures_back_off_then_escalate(client, settings):
     _drain(worker)
     job = _jobs(client, "wayback")[0]
     assert job.status == "manual_pending" and job.attempts == 5
-    assert "escalated after 5 attempts" in job.last_error
+    assert "5 denemeden sonra elle arşivlemeye bırakıldı" in job.last_error
     assert len(wayback.calls) == 5
 
 
@@ -183,7 +183,7 @@ def test_non_retryable_goes_failed_and_stays_visible(client, settings):
     assert client.get("/api/archive/jobs", params={"status": "failed"}).json()[0]["id"] == job.id
     pasted = client.post(
         f"/api/archive/jobs/{job.id}/manual",
-        json={"archive_url": "https://web.archive.org/web/20260101000000/https://x.com/a/status/1"},
+        json={"archive_url": f"https://web.archive.org/web/20260101000000/{job.target_url}"},
     )
     assert pasted.json()["status"] == "manual_done"
 
@@ -211,7 +211,7 @@ def test_adapter_crash_does_not_strand_job(client, settings):
 
     _drain(_worker(client, settings, Boom("wayback", [])), n=1)
     job = _jobs(client, "wayback")[0]
-    assert job.status == "pending" and job.attempts == 1 and "adapter error" in job.last_error
+    assert job.status == "pending" and job.attempts == 1 and "bağdaştırıcısı hata verdi: RuntimeError" in job.last_error
 
 
 # --- the real SPN2 adapter against a mock transport ---------------------------
@@ -267,3 +267,73 @@ def test_transition_guard_rejects_illegal_moves(current, target):
     with pytest.raises(IllegalTransition):
         transition(job, target, "2026-10-31T00:00:00Z")
     assert job.status == current
+
+
+# --- paste-back ----------------------------------------------------------------
+def _manual_jobs(client, settings):
+    _drain(_worker(client, settings, WaybackAdapter("k", "s"), ArchiveTodayAdapter()))
+
+
+@pytest.mark.parametrize(
+    ("service", "link"),
+    [
+        ("wayback", "https://web.archive.org/web/20260101000000/https://x.com/{a}/status/1811111111111111112"),
+        ("wayback", "https://web.archive.org/web/20260101000000/https://example.com/"),
+        ("wayback", "https://web.archive.org/web/2026*/https://x.com/{a}/status/1811111111111111111"),
+        ("wayback", "https://web.archive.org/save/https://x.com/{a}/status/1811111111111111111"),
+        ("archive_today", "https://archive.md/submit/?url=https://x.com/{a}/status/1811111111111111111"),
+        ("archive_today", "https://archive.ph/newest/https://x.com/{a}/status/1811111111111111111"),
+        ("archive_today", "https://archive.ph/wip/AbCd1"),
+        ("archive_today", "https://archive.ph/20260101000000/https://x.com/{a}/status/7"),
+    ],
+)
+def test_paste_back_refuses_links_that_are_not_this_posts_archive(client, settings, service, link):
+    capture(client)
+    _manual_jobs(client, settings)
+    job = _jobs(client, service)[0]
+    response = client.post(f"/api/archive/jobs/{job.id}/manual", json={"archive_url": link.format(a=AUTHOR)})
+    assert response.status_code == 422
+    assert _jobs(client, service)[0].status == "manual_pending"
+
+
+@pytest.mark.parametrize(
+    ("service", "link"),
+    [
+        ("wayback", "https://web.archive.org/web/20260101000000/https://twitter.com/{a}/status/1811111111111111111?s=20"),
+        ("wayback", "https://web.archive.org/web/20260101000000if_/https:/x.com/{a}/status/1811111111111111111"),
+        ("archive_today", "https://archive.ph/20260101000000/https://x.com/{a}/status/1811111111111111111"),
+        ("archive_today", "https://archive.md/AbCd1"),
+    ],
+)
+def test_paste_back_accepts_this_posts_archive(client, settings, service, link):
+    capture(client)
+    _manual_jobs(client, settings)
+    job = _jobs(client, service)[0]
+    response = client.post(f"/api/archive/jobs/{job.id}/manual", json={"archive_url": link.format(a=AUTHOR)})
+    assert response.status_code == 200, response.text
+
+
+def test_one_link_completes_every_capture_of_the_post(client, settings):
+    capture(client)
+    capture(client)
+    capture(client, meta(post_id="1811111111111111112"))
+    _manual_jobs(client, settings)
+    first = _jobs(client, "archive_today")[0]
+    client.post(f"/api/archive/jobs/{first.id}/manual", json={"archive_url": "https://archive.md/AbCd1"})
+    assert [(j.status, j.archive_url) for j in _jobs(client, "archive_today")] == [
+        ("manual_done", "https://archive.md/AbCd1"),
+        ("manual_done", "https://archive.md/AbCd1"),
+        ("manual_pending", None),
+    ]
+    assert {j.status for j in _jobs(client, "wayback")} == {"manual_pending"}
+
+
+def test_job_whose_result_could_not_be_written_is_requeued(client, settings, monkeypatch):
+    capture(client)
+    worker = _worker(client, settings, FakeAdapter("wayback", [AdapterResult("transient", error="x")]))
+    monkeypatch.setattr(worker, "_apply", lambda *args: (_ for _ in ()).throw(OSError("disk full")))
+    waits = []
+    monkeypatch.setattr(worker._stop, "wait", lambda s: waits.append(s) or worker._stop.set())
+    worker._run()
+    assert waits == [2.0]
+    assert {j.status for j in _jobs(client)} == {"pending"}

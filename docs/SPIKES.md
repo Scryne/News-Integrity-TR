@@ -192,7 +192,7 @@ queue for; no ADR contradiction.
 - **Front-domain finding:** `archive.ph` is TR-blocked at the network level
   (TCP timeout, 2026-07-17 run) and 302-relays to `archive.md` (homepage and
   `/submit/`); `archive.md` is directly reachable from a TR network (200 OK,
-  egress 95.70.153.129 @ AS12735). The TR block is **domain-specific**, not
+  egress <TR-IP> @ AS12735). The TR block is **domain-specific**, not
   service-wide. (The 302-relay was observed manually; this run's log begins
   already on archive.md, and `archive_probe.py` was hand-pointed at archive.md
   for the run.) Design impact: the manual-assist loop and probe currently

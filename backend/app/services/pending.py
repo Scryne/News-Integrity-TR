@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import Settings
+from app.db import begin_write
 from app.errors import ApiError, conflict, not_found, unprocessable
 from app.models import Account, Evidence
 from app.schemas.api import BulkArchiveIn
@@ -21,34 +22,35 @@ from app.services.x_urls import parse_status_url
 from app.timeutil import now_iso
 
 
-def resolve_account(session: Session, handle: str, rest_id: str | None, now: str) -> Account:
+def resolve_account(
+    session: Session, handle: str, rest_id: str | None, now: str, confirmed: bool = False
+) -> Account:
     """The CLI never invents a rest_id (ARCHITECTURE §3.3 step 2)."""
     if rest_id is not None:
+        accounts.check_typed_identity(session, rest_id, handle, "cli", confirmed)
         account = session.get(Account, rest_id)
-        if account is None:
-            return accounts.observe(session, rest_id, handle, now)
-        if handle.lower() not in accounts.known_handles(session, account):
-            raise conflict(
-                f"account {rest_id} is known as @{account.current_handle}, never as @{handle}; "
-                "check the rest_id or the handle"
-            )
-        return account
+        if account is not None and handle.lower() in accounts.known_handles(session, account):
+            return account  # typed, not observed: an old name is not a new rename
+        return accounts.observe(session, rest_id, handle, now)
     matches = accounts.find_by_handle(session, handle)
     if not matches:
         raise unprocessable(
-            f"@{handle} is not a known account; capture one of its posts in the browser first "
-            "or pass --rest-id"
+            f"@{handle} tanınan bir hesap değil; önce tarayıcıda bir gönderisini yakalayın "
+            "ya da --rest-id verin"
         )
     if len(matches) > 1:
         ids = ", ".join(a.account_id for a in matches)
-        raise conflict(f"@{handle} has been used by several accounts ({ids}); pass --rest-id")
+        raise conflict(f"@{handle} adını birden çok hesap kullanmış ({ids}); --rest-id verin")
     return matches[0]
 
 
 def bulk_archive(session: Session, settings: Settings, body: BulkArchiveIn) -> dict:
-    now = now_iso()
     try:
-        account = resolve_account(session, body.account.handle, body.account.rest_id, now)
+        begin_write(session)
+        now = now_iso()
+        account = resolve_account(
+            session, body.account.handle, body.account.rest_id, now, body.confirm_identity
+        )
         handles = accounts.known_handles(session, account)
         created: list[dict] = []
         skipped: list[dict] = []
@@ -103,12 +105,17 @@ def bulk_archive(session: Session, settings: Settings, body: BulkArchiveIn) -> d
             created.append(
                 {"evidence_id": evidence.id, "seq": evidence.seq, "post_url": evidence.post_url}
             )
-        session.commit()
+        summary = {"account_id": account.account_id, "handle": account.current_handle}
+        if created:
+            session.commit()
+        else:
+            # Nothing was queued: a mistyped id must not stay behind as an account.
+            session.rollback()
     except BaseException:
         session.rollback()
         raise
     return {
-        "account": {"account_id": account.account_id, "handle": account.current_handle},
+        "account": summary,
         "created": created,
         "skipped": skipped,
     }
@@ -126,14 +133,15 @@ def list_pending(session: Session, post_id: str | None) -> list[Evidence]:
 
 
 def archive_only(session: Session, evidence_id: int, note: str | None) -> Evidence:
+    begin_write(session)
     evidence = session.get(Evidence, evidence_id)
     if evidence is None:
-        raise not_found(f"evidence {evidence_id}")
+        raise not_found(f"kanıt {evidence_id}")
     try:
         transition_evidence(evidence, "archive_only")
     except ApiError:
         raise conflict(
-            f"archive-only is only valid from pending_completion (evidence is {evidence.status!r})"
+            f"yalnız tamamlanmayı bekleyen kayıt düşürülebilir (kanıt {evidence_id}: {evidence.status})"
         ) from None
     if note:
         evidence.note = note

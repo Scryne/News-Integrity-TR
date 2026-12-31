@@ -30,6 +30,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
+from app.db import begin_write
 from app.models import ArchiveJob
 from app.services.archive_queue import transition
 from app.services.x_urls import is_x_host
@@ -195,12 +196,13 @@ class ArchiveWorker:
     def recover(self) -> int:
         """Jobs left in_progress by a killed process go back to the queue."""
         with self._sessions() as session:
+            begin_write(session)
             stuck = list(session.scalars(select(ArchiveJob).where(ArchiveJob.status == "in_progress")))
             now = now_iso()
             for job in stuck:
                 transition(job, "pending", now)
                 job.next_attempt_at = now
-                job.last_error = "requeued after restart (was in_progress)"
+                job.last_error = "yarıda kalmıştı, yeniden kuyruğa alındı"
             session.commit()
             return len(stuck)
 
@@ -223,6 +225,12 @@ class ArchiveWorker:
             except Exception:  # keep the thread alive; the job row records state
                 logger.exception("archive worker tick failed")
                 worked = False
+                try:
+                    # This thread is the only one that sets in_progress, so a job
+                    # still in it lost its result (disk full, DB locked).
+                    self.recover()
+                except Exception:
+                    logger.exception("could not requeue interrupted archive jobs")
             if not worked:
                 self._stop.wait(2.0)
 
@@ -230,6 +238,9 @@ class ArchiveWorker:
     def tick(self) -> bool:
         """Process at most one job. True if something changed."""
         with self._sessions() as session:
+            if not self._anything_due(session):
+                return False
+            begin_write(session)
             due = list(
                 session.scalars(
                     select(ArchiveJob)
@@ -261,11 +272,20 @@ class ArchiveWorker:
             result = adapter.submit(url)
         except Exception as exc:  # an adapter bug must not strand the job in_progress
             logger.exception("adapter %s crashed on job %s", adapter.service, job_id)
-            result = AdapterResult("transient", error=f"adapter error: {exc.__class__.__name__}")
+            result = AdapterResult("transient", error=f"arşiv bağdaştırıcısı hata verdi: {exc.__class__.__name__}")
         with self._sessions() as session:
+            begin_write(session)
             job = session.get(ArchiveJob, job_id)
             self._apply(session, job, result)
         return True
+
+    @staticmethod
+    def _anything_due(session: Session) -> bool:
+        """Idle check without the write lock."""
+        query = select(ArchiveJob.id).where(
+            ArchiveJob.status == "pending", ArchiveJob.next_attempt_at <= now_iso()
+        )
+        return session.scalars(query.limit(1)).first() is not None
 
     def _slot_free(self, service: str) -> bool:
         last = self._last_call.get(service)
@@ -315,7 +335,7 @@ class ArchiveWorker:
             job.last_error = result.error
             if job.attempts >= self._settings.archive_max_attempts:
                 transition(job, "manual_pending", now)
-                job.last_error = f"{result.error} — escalated after {job.attempts} attempts"
+                job.last_error = f"{result.error} — {job.attempts} denemeden sonra elle arşivlemeye bırakıldı"
                 job.next_attempt_at = None
             else:
                 transition(job, "pending", now)

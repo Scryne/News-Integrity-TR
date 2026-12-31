@@ -4,6 +4,12 @@ from __future__ import annotations
 
 import csv
 import io
+import json
+
+import pytest
+from sqlalchemy import text
+
+from app.services import exports
 
 from .conftest import AUTHOR, AUTHOR_ID, capture, meta
 
@@ -76,3 +82,73 @@ def test_edges_csv_columns(client):
         "edge_type", "phase", "post_url", "observed_at", "evidence_id",
     ]
     assert rows[1][:6] == [AUTHOR_ID, AUTHOR, "44196397", "kaynak", "quote", "VK1"]
+
+
+def _edit_row(client, statement: str) -> None:
+    with client.app.state.sessions() as session:
+        session.execute(text(statement))
+        session.commit()
+
+
+def _verify(client) -> dict:
+    return client.get("/api/exports/manifest", params={"verify": "true"}).json()
+
+
+@pytest.mark.parametrize(
+    ("statement", "fields"),
+    [
+        ("UPDATE evidence SET post_text='başka'", ["post_text"]),
+        ("UPDATE evidence SET captured_at='2020-01-01T00:00:00Z'", ["captured_at"]),
+        ("UPDATE evidence SET category='viral', note=NULL", ["category", "note"]),
+        ("DELETE FROM evidence_codes WHERE code='E1'", ["codes"]),
+    ],
+)
+def test_edited_row_is_reported_against_the_sealed_sidecar(client, statement, fields):
+    capture(client)
+    capture(client, meta(crop_failed=True, edge=None))
+    _edit_row(client, statement + (" AND" if "WHERE" in statement else " WHERE") + (" evidence_id=1" if "codes" in statement else " id=1"))
+    report = _verify(client)
+    assert report["all_ok"] is False and report["mismatches"] == []
+    assert report["record_mismatches"] == [{"evidence_id": 1, "fields": fields}]
+
+
+def test_complete_row_without_recorded_files_is_not_skipped(client):
+    capture(client)
+    _edit_row(client, "UPDATE evidence SET screenshot_path=NULL, sidecar_sha256=NULL")
+    report = _verify(client)
+    states = {m["role"]: m["verify"] for m in report["mismatches"]}
+    assert states == {"primary": "unrecorded", "sidecar": "unrecorded"}
+    assert report["untracked"] == [f"evidence/VK1-{AUTHOR_ID}/{AUTHOR_ID}-0001.png"]
+
+
+def test_unreadable_file_does_not_break_the_report(client, monkeypatch):
+    capture(client)
+
+    def denied(path):
+        raise PermissionError(13, "denied")
+
+    monkeypatch.setattr(exports, "sha256_file", denied)
+    report = _verify(client)
+    assert {m["verify"] for m in report["mismatches"]} == {"unreadable"} and report["all_ok"] is False
+
+
+def test_capture_in_progress_is_not_untracked(client, settings):
+    capture(client)
+    rel = f"evidence/VK1-{AUTHOR_ID}/{AUTHOR_ID}-0002.png"
+    (settings.data_dir / rel).write_bytes(b"x")
+    assert _verify(client)["untracked"] == [rel]
+    (settings.data_dir / "inflight" / "now.json").write_text(json.dumps({"paths": [rel]}), encoding="utf-8")
+    assert _verify(client)["all_ok"] is True
+
+
+def test_edges_csv_holds_no_free_text(client):
+    """Cells are ids, handles, enums and canonical URLs: nothing a spreadsheet runs."""
+    capture(client, meta(note="=1+1", edge={"target_handle": "kaynak", "edge_type": "quote"}))
+    body = {
+        "source": {"rest_id": AUTHOR_ID, "handle": AUTHOR}, "target": {"handle": "kaynak"}, "edge_type": "reply",
+        "post_url": f"https://x.com/{AUTHOR}/status/1811111111111111111?x==cmd", "note": "=HYPERLINK(1)",
+    }
+    assert client.post("/api/edges", json=body).status_code == 201
+    rows = list(csv.reader(io.StringIO(client.get("/api/exports/edges.csv").text)))[1:]
+    assert len(rows) == 2
+    assert not any(cell[:1] in "=+-@\t" for row in rows for cell in row if cell)

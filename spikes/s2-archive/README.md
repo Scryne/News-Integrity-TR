@@ -116,7 +116,7 @@ follow redirects, so the earlier run never reached the real endpoint.
 S2 archive.today (archive.md): succeeded_without_challenge = 0 of 3
   shape: HTTP 429 + captcha/recaptcha body on the FIRST submit each time
   bodies byte-identical (55511), 0.15–0.22s → automation detection, not throttle
-  homepage archive.md/ = 200 OK; egress 95.70.153.129 @ AS12735 (TR, WARP off)
+  homepage archive.md/ = 200 OK; egress <TR-IP> @ AS12735 (TR, WARP off)
 observed interval: 60s kept but not operative — first submit already challenged
 ```
 

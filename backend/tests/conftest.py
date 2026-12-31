@@ -40,6 +40,11 @@ def make_png(width: int = 6, height: int = 4, rgb: tuple[int, int, int] = (200, 
     )
 
 
+def local_client(settings: Settings) -> TestClient:
+    """The guard only answers to a loopback Host (ADR-030)."""
+    return TestClient(create_app(settings), base_url="http://127.0.0.1:8765")
+
+
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
     return Settings(_env_file=None, data_dir=tmp_path / "data", phase="VK1", archive_worker=False)
@@ -47,7 +52,7 @@ def settings(tmp_path: Path) -> Settings:
 
 @pytest.fixture
 def client(settings: Settings) -> Iterator[TestClient]:
-    with TestClient(create_app(settings)) as test_client:
+    with local_client(settings) as test_client:
         yield test_client
 
 

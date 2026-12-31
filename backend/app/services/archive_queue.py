@@ -17,8 +17,10 @@ import re
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.db import begin_write
 from app.errors import ApiError, conflict, not_found, unprocessable
 from app.models import ArchiveJob, Evidence
+from app.services.x_urls import parse_status_url
 
 SERVICES = ("wayback", "archive_today")
 STATUSES = ("pending", "in_progress", "done", "failed", "manual_pending", "manual_done")
@@ -45,6 +47,9 @@ _ARCHIVE_URL = {
     ),
 }
 
+# archive.today pages that look like a short archive link but are not one.
+_NOT_AN_ARCHIVE = frozenset({"submit", "newest", "oldest", "search", "timegate", "timemap"})
+
 # Where the manual-assist loop sends the user (ARCHITECTURE §3.4). archive.ph is
 # TR-blocked at the network level; archive.md is the reachable front (S2).
 SUBMIT_PAGE = {
@@ -55,7 +60,7 @@ SUBMIT_PAGE = {
 
 class IllegalTransition(ApiError):
     def __init__(self, current: str, target: str) -> None:
-        super().__init__(409, f"archive job cannot go from {current!r} to {target!r}")
+        super().__init__(409, f"arşiv işi {current} durumundan {target} durumuna geçemez")
 
 
 def transition(job: ArchiveJob, target: str, now: str) -> None:
@@ -88,7 +93,7 @@ def list_jobs(session: Session, status: str | None) -> list[ArchiveJob]:
     query = select(ArchiveJob).order_by(ArchiveJob.id)
     if status is not None:
         if status not in STATUSES:
-            raise unprocessable(f"unknown status {status!r}; one of {', '.join(STATUSES)}")
+            raise unprocessable(f"bilinmeyen durum {status!r}; geçerli olanlar: {', '.join(STATUSES)}")
         query = query.where(ArchiveJob.status == status)
     return list(session.scalars(query))
 
@@ -96,14 +101,15 @@ def list_jobs(session: Session, status: str | None) -> list[ArchiveJob]:
 def get_job(session: Session, job_id: int) -> ArchiveJob:
     job = session.get(ArchiveJob, job_id)
     if job is None:
-        raise not_found(f"archive job {job_id}")
+        raise not_found(f"arşiv işi {job_id}")
     return job
 
 
 def retry(session: Session, job_id: int, now: str) -> ArchiveJob:
+    begin_write(session)
     job = get_job(session, job_id)
     if job.status not in ("failed", "manual_pending"):
-        raise conflict(f"only failed or manual_pending jobs can be retried (job is {job.status!r})")
+        raise conflict(f"yalnız failed ya da manual_pending iş yeniden denenebilir (iş: {job.status})")
     transition(job, "pending", now)
     job.attempts = 0
     job.next_attempt_at = now
@@ -111,22 +117,52 @@ def retry(session: Session, job_id: int, now: str) -> ArchiveJob:
     return job
 
 
-def complete_manually(session: Session, job_id: int, archive_url: str, now: str) -> ArchiveJob:
-    job = get_job(session, job_id)
-    if job.status not in ("manual_pending", "failed"):
-        raise conflict(
-            f"paste-back is for manual_pending or failed jobs (job is {job.status!r})"
-        )
-    url = archive_url.strip()
-    if not _ARCHIVE_URL[job.service].match(url):
+def _check_archive_link(job: ArchiveJob, url: str) -> None:
+    match = _ARCHIVE_URL[job.service].match(url)
+    first = url.split("/")[3].lower() if match and job.service == "archive_today" else ""
+    if not match or first in _NOT_AN_ARCHIVE:
         example = (
-            "https://web.archive.org/web/20260719190822/https://x.com/..."
+            f"https://web.archive.org/web/20260719190822/{job.target_url}"
             if job.service == "wayback"
             else "https://archive.md/AbCd1"
         )
-        raise unprocessable(f"not a {job.service} archive link (expected e.g. {example})")
-    transition(job, "manual_done", now)
-    job.archive_url = url
+        raise unprocessable(f"{job.service} arşiv bağlantısı değil (örnek: {example})")
+    # Wayback links, and archive.today's long form, carry the archived address.
+    # A link to another post must not end up as this post's archive.
+    embedded = re.search(r"https?:/{1,2}\S+$", url[8:])
+    if embedded is None:
+        if job.service == "wayback":
+            raise unprocessable("Wayback bağlantısı arşivlenen adresi içermiyor")
+        return
+    archived = parse_status_url(re.sub(r"^(https?):/+", r"\1://", embedded[0]))
+    wanted = parse_status_url(job.target_url)
+    if wanted is not None and (archived is None or archived.post_id != wanted.post_id):
+        raise unprocessable(f"Bu bağlantı başka bir sayfanın arşivi; beklenen {job.target_url}")
+
+
+def complete_manually(session: Session, job_id: int, archive_url: str, now: str) -> ArchiveJob:
+    """Paste-back. The same link also completes the other captures of this post
+    that wait on the same service (ADR-022: one submission per URL)."""
+    begin_write(session)
+    job = get_job(session, job_id)
+    if job.status not in ("manual_pending", "failed"):
+        raise conflict(
+            f"bağlantı yalnız manual_pending ya da failed işe yapıştırılır (iş: {job.status})"
+        )
+    url = archive_url.strip()
+    _check_archive_link(job, url)
+    waiting = session.scalars(
+        select(ArchiveJob).where(
+            ArchiveJob.service == job.service,
+            ArchiveJob.target_url == job.target_url,
+            ArchiveJob.status.in_(("manual_pending", "failed")),
+        )
+    )
+    for each in waiting:
+        transition(each, "manual_done", now)
+        each.archive_url = url
+        each.last_error = None
+        each.next_attempt_at = None
     session.commit()
     return job
 

@@ -10,14 +10,17 @@ Run from ``backend/`` with the backend up:  ``python -m app.cli --help``
 from __future__ import annotations
 
 import json
+import sys
 import webbrowser
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import quote
 
 import httpx
 import typer
 
 from app.config import BIND_HOST, get_settings
+from app.errors import IDENTITY_CONFLICT, describe
 
 app = typer.Typer(help="News Integrity TR — kanıt arşivi yardımcı komutları.", no_args_is_help=True)
 pending_app = typer.Typer(help="Tamamlanmayı bekleyen (CLI ile sıraya alınmış) gönderiler.", no_args_is_help=True)
@@ -28,6 +31,22 @@ app.add_typer(archive_app, name="archive")
 app.add_typer(export_app, name="export")
 
 SERVICE_LABEL = {"wayback": "Wayback Machine", "archive_today": "archive.today"}
+VERIFY_LABEL = {
+    "mismatch": "DEĞİŞMİŞ",
+    "missing": "EKSİK",
+    "unreadable": "OKUNAMADI",
+    "unrecorded": "HASH YOK",
+}
+BATCH = 500  # the API's limit per bulk-archive request
+
+
+@app.callback()
+def _setup() -> None:
+    # Redirected output on Windows uses the ANSI code page, which has no "→" and
+    # no emoji: `export case-file > x.json` would stop halfway.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure") and not stream.isatty():
+            stream.reconfigure(encoding="utf-8")
 
 
 def make_client() -> httpx.Client:
@@ -35,24 +54,37 @@ def make_client() -> httpx.Client:
     return httpx.Client(base_url=f"http://{BIND_HOST}:{get_settings().port}", timeout=30.0)
 
 
-def _call(method: str, path: str, **kwargs) -> httpx.Response:
+def _fail(message: str, code: int = 1) -> typer.Exit:
+    typer.secho(message, fg=typer.colors.RED, err=True)
+    return typer.Exit(code)
+
+
+def _detail(response: httpx.Response):
+    try:
+        return response.json().get("detail")
+    except (ValueError, AttributeError):
+        return response.text or f"HTTP {response.status_code}"
+
+
+def _request(method: str, path: str, **kwargs) -> httpx.Response:
+    """The response, whatever its status; a dead or silent backend ends the command."""
     try:
         with make_client() as client:
-            response = client.request(method, path, **kwargs)
+            return client.request(method, path, **kwargs)
     except httpx.ConnectError:
-        typer.secho(
-            "Backend'e ulaşılamadı. Önce başlat: backend/ içinde `python -m app.main`.",
-            fg=typer.colors.RED,
-            err=True,
-        )
-        raise typer.Exit(2) from None
+        raise _fail(
+            "Backend'e ulaşılamadı. Önce başlat: backend/ içinde `python -m app.main`.", 2
+        ) from None
+    except httpx.TimeoutException:
+        raise _fail("Backend zamanında cevap vermedi. Günlüğüne bakıp yeniden dene.", 2) from None
+    except httpx.HTTPError as exc:
+        raise _fail(f"Backend bağlantısı koptu ({exc.__class__.__name__}). Yeniden dene.", 2) from None
+
+
+def _call(method: str, path: str, **kwargs) -> httpx.Response:
+    response = _request(method, path, **kwargs)
     if response.status_code >= 400:
-        try:
-            detail = response.json().get("detail")
-        except ValueError:
-            detail = response.text
-        typer.secho(f"Hata ({response.status_code}): {detail}", fg=typer.colors.RED, err=True)
-        raise typer.Exit(1)
+        raise _fail(f"Hata ({response.status_code}): {describe(_detail(response))}")
     return response
 
 
@@ -60,7 +92,10 @@ def _write_or_print(text: str, output: Path | None) -> None:
     if output is None:
         typer.echo(text)
         return
-    output.write_text(text, encoding="utf-8", newline="\n")
+    try:
+        output.write_text(text, encoding="utf-8", newline="\n")
+    except OSError as exc:
+        raise _fail(f"Yazılamadı: {output} ({exc.strerror})") from None
     typer.secho(f"Yazıldı: {output}", fg=typer.colors.GREEN)
 
 
@@ -70,11 +105,20 @@ def bulk_archive(
     urls_file: Annotated[Path, typer.Option(exists=True, dir_okay=False, help="Satır başına bir gönderi bağlantısı.")],
     rest_id: Annotated[str | None, typer.Option(help="Hesap henüz tanınmıyorsa sayısal X kimliği.")] = None,
     yes: Annotated[bool, typer.Option("--yes", "-y", help="Onay sormadan çalıştır.")] = False,
+    confirm_identity: Annotated[
+        bool, typer.Option("--confirm-identity", help="Kayıtla çelişen --rest-id'yi bilerek kabul et (ad değişikliği).")
+    ] = False,
 ) -> None:
     """Gönderileri hemen arşiv kuyruğuna al; tam kanıtı sonra tarayıcıda tamamla."""
+    try:
+        text = urls_file.read_text(encoding="utf-8-sig")  # Notepad may add a BOM
+    except UnicodeDecodeError:
+        raise _fail(f"{urls_file} UTF-8 değil; dosyayı UTF-8 olarak kaydet.") from None
+    except OSError as exc:
+        raise _fail(f"Okunamadı: {urls_file} ({exc.strerror})") from None
     urls = [
         line.strip()
-        for line in urls_file.read_text(encoding="utf-8").splitlines()
+        for line in text.splitlines()
         if line.strip() and not line.lstrip().startswith("#")
     ]
     if not urls:
@@ -87,17 +131,41 @@ def bulk_archive(
     ):
         raise typer.Exit(0)
     account = {"handle": handle, **({"rest_id": rest_id} if rest_id else {})}
-    body = _call("POST", "/api/cli/bulk-archive", json={"account": account, "urls": urls}).json()
+    created: list[dict] = []
+    skipped: list[dict] = []
+    for start in range(0, len(urls), BATCH):
+        response = _request(
+            "POST",
+            "/api/cli/bulk-archive",
+            json={
+                "account": account,
+                "urls": urls[start : start + BATCH],
+                "confirm_identity": confirm_identity,
+            },
+        )
+        if response.status_code >= 400:
+            detail = _detail(response)
+            if created:
+                typer.secho(f"{len(created)} gönderi sıraya alındı, sonra durdu.", fg=typer.colors.YELLOW)
+            hint = (
+                " (bilerek yapıyorsan: --confirm-identity)"
+                if isinstance(detail, dict) and detail.get("code") == IDENTITY_CONFLICT
+                else ""
+            )
+            raise _fail(f"Hata ({response.status_code}): {describe(detail)}{hint}")
+        body = response.json()
+        created += body["created"]
+        skipped += body["skipped"]
     acc = body["account"]
     typer.secho(
-        f"{len(body['created'])} gönderi sıraya alındı → hesap {acc['account_id']} (@{acc['handle']})",
+        f"{len(created)} gönderi sıraya alındı → hesap {acc['account_id']} (@{acc['handle']})",
         fg=typer.colors.GREEN,
     )
-    for item in body["created"]:
+    for item in created:
         typer.echo(f"  #{item['evidence_id']:<5} seq {item['seq']:04d}  {item['post_url']}")
-    if body["skipped"]:
-        typer.secho(f"{len(body['skipped'])} bağlantı atlandı:", fg=typer.colors.YELLOW)
-        for item in body["skipped"]:
+    if skipped:
+        typer.secho(f"{len(skipped)} bağlantı atlandı:", fg=typer.colors.YELLOW)
+        for item in skipped:
             typer.echo(f"  {item['url']}  — {item['reason']}")
 
 
@@ -160,7 +228,10 @@ def archive_manual(
         typer.secho("Elle bekleyen arşiv işi yok.", fg=typer.colors.GREEN)
         return
     done = 0
+    completed: set[tuple[str, str]] = set()
     for index, job in enumerate(jobs, start=1):
+        if (job["service"], job["target_url"]) in completed:
+            continue  # the backend gave this post's link to all its captures
         typer.echo("")
         typer.secho(
             f"[{index}/{len(jobs)}] {SERVICE_LABEL[job['service']]} · kanıt #{job['evidence_id']} · {job['target_url']}",
@@ -178,13 +249,18 @@ def archive_manual(
                 return
             if not pasted:
                 break
-            with make_client() as client:
-                response = client.post(f"/api/archive/jobs/{job['id']}/manual", json={"archive_url": pasted})
+            response = _request("POST", f"/api/archive/jobs/{job['id']}/manual", json={"archive_url": pasted})
             if response.status_code == 200:
-                done += 1
-                typer.secho("Kaydedildi.", fg=typer.colors.GREEN)
+                key = (job["service"], job["target_url"])
+                same = sum(1 for other in jobs if (other["service"], other["target_url"]) == key)
+                completed.add(key)
+                done += same
+                extra = f" Aynı gönderinin {same - 1} başka yakalaması da tamamlandı." if same > 1 else ""
+                typer.secho(f"Kaydedildi.{extra}", fg=typer.colors.GREEN)
                 break
-            typer.secho(f"Kabul edilmedi: {response.json().get('detail')}", fg=typer.colors.RED)
+            typer.secho(f"Kabul edilmedi: {describe(_detail(response))}", fg=typer.colors.RED)
+            if response.status_code == 409:
+                break  # finished elsewhere meanwhile; asking again cannot succeed
     typer.secho(f"{done} iş tamamlandı.", fg=typer.colors.GREEN)
 
 
@@ -206,7 +282,7 @@ def export_case_file(
     account_id: str, output: Annotated[Path | None, typer.Option("-o", "--output")] = None
 ) -> None:
     """Bir hesabın tüm kanıt dosyası (JSON)."""
-    body = _call("GET", f"/api/exports/accounts/{account_id}/case-file.json").json()
+    body = _call("GET", f"/api/exports/accounts/{quote(account_id, safe='')}/case-file.json").json()
     _write_or_print(json.dumps(body, ensure_ascii=False, indent=2), output)
 
 
@@ -216,15 +292,25 @@ def export_manifest(
     output: Annotated[Path | None, typer.Option("-o", "--output")] = None,
 ) -> None:
     """Tüm kanıt dosyalarının SHA-256 listesi; --verify ile diskle karşılaştırır."""
-    body = _call("GET", "/api/exports/manifest", params={"verify": str(verify).lower()}).json()
+    # Hashing a large evidence tree takes as long as it takes.
+    body = _call(
+        "GET", "/api/exports/manifest", params={"verify": str(verify).lower()}, timeout=None
+    ).json()
     _write_or_print(json.dumps(body, ensure_ascii=False, indent=2), output)
     if verify:
-        bad, untracked = body["mismatches"], body["untracked"]
-        if not bad and not untracked:
+        bad, untracked, edited = body["mismatches"], body["untracked"], body["record_mismatches"]
+        if body["all_ok"]:
             typer.secho(f"Doğrulandı: {len(body['entries'])} dosyanın hepsi eşleşiyor.", fg=typer.colors.GREEN, err=True)
             return
         for item in bad:
-            typer.secho(f"{item['verify'].upper():<9} {item['path']}", fg=typer.colors.RED, err=True)
+            where = item["path"] or f"kanıt #{item['evidence_id']} ({item['role']})"
+            typer.secho(f"{VERIFY_LABEL[item['verify']]:<9} {where}", fg=typer.colors.RED, err=True)
+        for item in edited:
+            typer.secho(
+                f"KAYIT     kanıt #{item['evidence_id']} mühürlü yan dosyadan farklı: {', '.join(item['fields'])}",
+                fg=typer.colors.RED,
+                err=True,
+            )
         for path in untracked:
             typer.secho(f"KAYITSIZ  {path}", fg=typer.colors.YELLOW, err=True)
         raise typer.Exit(1)

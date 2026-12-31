@@ -6,18 +6,21 @@ of this one write path (ADR-004).
 
 from __future__ import annotations
 
+import threading
+from collections import OrderedDict
 from collections.abc import Iterator
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import PlainTextResponse
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import __version__
 from app.config import Settings
-from app.errors import ApiError, not_found, unprocessable
+from app.db import begin_write
+from app.errors import ApiError, not_found, unprocessable, validation_details
 from app.models import Account, Evidence
 from app.schemas.api import (
     ArchiveOnlyIn,
@@ -58,44 +61,89 @@ SettingsDep = Annotated[Settings, Depends(get_settings_dep)]
 VocabDep = Annotated[taxonomy.Vocabulary, Depends(get_vocab)]
 
 
-async def _read_limited(upload: UploadFile, limit: int, name: str) -> bytes:
-    data = await upload.read(limit + 1)
+class Receipts:
+    """Answers of recent captures, so a retried save is not a second capture.
+
+    When the connection drops after the commit, the panel cannot know the
+    evidence exists. It retries with the same ``request_id`` and gets the first
+    answer back. In memory only: after a backend restart the retry lands as a
+    new observation, which is allowed by design (ARCHITECTURE §3.1).
+    """
+
+    LIMIT = 200
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()  # held for the whole capture
+        self._answers: OrderedDict[str, dict] = OrderedDict()
+
+    def get(self, request_id: str | None) -> dict | None:
+        return self._answers.get(request_id) if request_id else None
+
+    def put(self, request_id: str | None, answer: dict) -> None:
+        if not request_id:
+            return
+        self._answers[request_id] = answer
+        while len(self._answers) > self.LIMIT:
+            self._answers.popitem(last=False)
+
+
+def get_receipts(request: Request) -> Receipts:
+    return request.app.state.receipts
+
+
+ReceiptsDep = Annotated[Receipts, Depends(get_receipts)]
+
+
+def _read_limited(upload: UploadFile, limit: int, name: str) -> bytes:
+    data = upload.file.read(limit + 1)
     if len(data) > limit:
-        raise ApiError(413, f"{name} is larger than {limit // (1024 * 1024)} MB")
+        raise ApiError(413, f"{name} {limit // (1024 * 1024)} MB sınırını aşıyor")
     return data
 
 
 # --- health + vocabulary -----------------------------------------------------
 @router.get("/healthz")
-def healthz(settings: SettingsDep) -> dict:
-    return {"status": "ok", "version": __version__, "data_dir": str(settings.data_dir), "phase": settings.phase}
+def healthz(settings: SettingsDep, vocab: VocabDep) -> dict:
+    return {
+        "status": "ok",
+        "version": __version__,
+        "data_dir": str(settings.data_dir),
+        "phase": settings.phase,
+        "taxonomy_version": vocab.version,
+    }
 
 
 @router.get("/api/taxonomy")
-def get_taxonomy(
-    session: SessionDep, vocab: VocabDep
-) -> dict:
+def get_taxonomy(session: SessionDep, vocab: VocabDep) -> dict:
     return taxonomy.payload(session, vocab)
 
 
 # --- captures ----------------------------------------------------------------
 @router.post("/api/captures", status_code=201)
-async def post_capture(
+def post_capture(
     meta: Annotated[str, Form()],
     viewport: Annotated[UploadFile, File()],
     session: SessionDep,
     settings: SettingsDep,
     vocab: VocabDep,
+    receipts: ReceiptsDep,
     crop: Annotated[UploadFile | None, File()] = None,
 ) -> dict:
     try:
         parsed = CaptureMeta.model_validate_json(meta)
     except ValidationError as exc:
-        raise unprocessable(exc.errors(include_url=False, include_context=False)) from None
-    viewport_png = await _read_limited(viewport, settings.max_image_bytes, "viewport")
-    crop_png = await _read_limited(crop, settings.max_image_bytes, "crop") if crop is not None else None
-    result = captures.create_capture(session, settings, vocab, parsed, viewport_png, crop_png)
-    return result.as_dict()
+        raise unprocessable(validation_details(exc.errors(include_url=False))) from None
+    limit = settings.max_image_bytes
+    viewport_png = _read_limited(viewport, limit, "ekran görüntüsü")
+    crop_png = _read_limited(crop, limit, "kırpılmış görüntü") if crop is not None else None
+    with receipts.lock:
+        answer = receipts.get(parsed.request_id)
+        if answer is not None:
+            return {**answer, "replayed": True}
+        result = captures.create_capture(session, settings, vocab, parsed, viewport_png, crop_png)
+        answer = result.as_dict()
+        receipts.put(parsed.request_id, answer)
+    return {**answer, "replayed": False}
 
 
 # --- edges + accounts --------------------------------------------------------
@@ -106,6 +154,12 @@ def post_edge(
     settings: SettingsDep,
 ) -> dict:
     try:
+        begin_write(session)
+        for party in (body.source, body.target):
+            if party.rest_id is not None:
+                accounts.check_typed_identity(
+                    session, party.rest_id, party.handle, party.method, body.confirm_identity
+                )
         edge = edges.create_edge(
             session,
             phase=settings.phase,
@@ -126,8 +180,8 @@ def post_edge(
 
 
 def _account_dict(session: Session, account: Account, with_history: bool) -> dict:
-    count = len(
-        list(session.scalars(select(Evidence.id).where(Evidence.account_id == account.account_id)))
+    count = session.scalar(
+        select(func.count()).select_from(Evidence).where(Evidence.account_id == account.account_id)
     )
     out = {
         "account_id": account.account_id,
@@ -158,7 +212,7 @@ def get_accounts(session: SessionDep, handle: str | None = None) -> list[dict]:
 def get_account(account_id: str, session: SessionDep) -> dict:
     account = session.get(Account, account_id)
     if account is None:
-        raise not_found(f"account {account_id}")
+        raise not_found(f"hesap {account_id}")
     return _account_dict(session, account, with_history=True)
 
 
@@ -234,6 +288,6 @@ def export_case_file(account_id: str, session: SessionDep) -> dict:
 def export_manifest(
     session: SessionDep,
     settings: SettingsDep,
-    verify: Annotated[bool, Query()] = False,
+    verify: bool = False,
 ) -> dict:
     return exports.manifest(session, settings.data_dir, verify)

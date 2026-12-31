@@ -86,6 +86,9 @@ def load_taxonomy(path: Path = DEFAULT_TAXONOMY_PATH) -> dict:
     except json.JSONDecodeError as exc:
         raise TaxonomySeedError(f"taxonomy.json is not valid JSON: {exc}") from exc
 
+    if not isinstance(data, dict):
+        raise TaxonomySeedError("taxonomy.json must be a JSON object")
+
     version = data.get("version")
     if not isinstance(version, str) or not version.strip():
         raise TaxonomySeedError(
@@ -98,6 +101,19 @@ def load_taxonomy(path: Path = DEFAULT_TAXONOMY_PATH) -> dict:
         raise TaxonomySeedError('taxonomy.json "codes" must be a non-empty list')
     if not isinstance(cats, list) or not cats:
         raise TaxonomySeedError('taxonomy.json "categories" must be a non-empty list')
+
+    if not all(isinstance(item, dict) for item in [*cats, *codes]):
+        raise TaxonomySeedError('every "codes" / "categories" item must be an object')
+    for name, ids in (
+        ("code", [code.get("code") for code in codes]),
+        ("category", [cat.get("key") for cat in cats]),
+    ):
+        repeated = sorted({str(i) for i in ids if ids.count(i) > 1})
+        if repeated:
+            raise TaxonomySeedError(f"repeated {name}: {', '.join(repeated)}")
+    groups = data.get("groups")
+    if not isinstance(groups, dict):
+        raise TaxonomySeedError('taxonomy.json "groups" must map each prefix to its label')
 
     for cat in cats:
         if not str(cat.get("key", "")).strip() or not str(cat.get("label", "")).strip():
@@ -113,6 +129,9 @@ def load_taxonomy(path: Path = DEFAULT_TAXONOMY_PATH) -> dict:
                 f"code {code.get('code')!r} has group_prefix {gp!r} outside the "
                 f"migration-001 CHECK domain {sorted(GROUP_PREFIX_DOMAIN)}"
             )
+        if not str(groups.get(gp) or "").strip():
+            # The panel lists codes by group: an unlabelled one would vanish.
+            raise TaxonomySeedError(f"group {gp!r} (code {code.get('code')!r}) has no label")
         for required in ("code", "label"):
             if not str(code.get(required, "")).strip():
                 raise TaxonomySeedError(
