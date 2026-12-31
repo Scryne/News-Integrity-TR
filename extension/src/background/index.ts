@@ -7,19 +7,23 @@
  *
  * Permission note (ADR-028): `captureVisibleTab` needs `<all_urls>` when it is
  * triggered from an in-page button (S3 addendum). The broad grant is never
- * exercised elsewhere: captures are refused unless the requesting tab is on
- * x.com / twitter.com.
+ * exercised elsewhere: it photographs whatever tab is in front, so the
+ * requesting tab must be on x.com and in front both before and after the shot.
  */
 
-import { cropRect, type CssRect } from "../shared/geometry";
+import { cropRect, matchesBitmap, sameState, type ShotState } from "../shared/geometry";
 import type {
+  AccountsResponse,
   CaptureMeta,
   CaptureResponse,
+  Coverage,
   EdgeBody,
   EdgeResponse,
   Failure,
   HealthResponse,
+  ProbeResponse,
   Request,
+  TabRequest,
   Taxonomy,
   TaxonomyResponse,
 } from "../shared/messages";
@@ -28,131 +32,225 @@ declare const __NIT_BACKEND__: string;
 const BACKEND = __NIT_BACKEND__;
 const X_HOSTS = new Set(["x.com", "twitter.com", "www.x.com", "www.twitter.com", "mobile.twitter.com"]);
 
-let taxonomyCache: Taxonomy | null = null;
+const QUICK_MS = 8_000;
+const UPLOAD_MS = 60_000;
+/** Chrome allows two captureVisibleTab calls per second. */
+const SHOT_GAP_MS = 600;
+const SHOT_ATTEMPTS = 3;
+
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 function fail(kind: Failure["kind"], error: string): Failure {
   return { ok: false, kind, error };
 }
 
-async function call(path: string, init?: RequestInit): Promise<Response> {
-  return fetch(`${BACKEND}${path}`, init);
+async function call(path: string, init: RequestInit = {}, timeout = QUICK_MS): Promise<Response> {
+  return fetch(`${BACKEND}${path}`, { cache: "no-store", ...init, signal: AbortSignal.timeout(timeout) });
 }
 
-async function detail(response: Response): Promise<string> {
-  try {
-    const body = (await response.json()) as { detail?: unknown };
-    if (typeof body.detail === "string") return body.detail;
-    if (Array.isArray(body.detail)) {
-      return body.detail
-        .map((d: { loc?: unknown[]; msg?: string }) => `${(d.loc ?? []).slice(1).join(".")}: ${d.msg ?? ""}`)
-        .join("; ");
-    }
-    return JSON.stringify(body.detail ?? body);
-  } catch {
-    return `HTTP ${response.status}`;
-  }
-}
-
+/** Turns a refusal into a failure with the backend's own (Turkish) reason. */
 async function asFailure(response: Response): Promise<Failure> {
-  const text = await detail(response);
-  return fail(response.status >= 500 ? "server_error" : "rejected", text);
+  const kind = response.status >= 500 ? "server_error" : "rejected";
+  let detail: unknown;
+  try {
+    detail = ((await response.json()) as { detail?: unknown }).detail;
+  } catch {
+    detail = null;
+  }
+  if (typeof detail === "string") return fail(kind, detail);
+  if (Array.isArray(detail)) {
+    const lines = detail.map((d: { loc?: unknown[]; msg?: string }) => {
+      const field = (d.loc ?? []).filter((part) => part !== "body").join(".");
+      return field ? `${field}: ${d.msg ?? ""}` : (d.msg ?? "");
+    });
+    return fail(kind, lines.join("; "));
+  }
+  if (detail && typeof detail === "object" && "message" in detail) {
+    const { code, message } = detail as { code?: string; message: unknown };
+    return fail(code === "identity_conflict" ? "identity_conflict" : kind, String(message));
+  }
+  return fail(kind, `Backend HTTP ${response.status} döndürdü.`);
 }
 
-function isXTab(tab: chrome.tabs.Tab | undefined): boolean {
+function unreachable(error: unknown): Failure {
+  const slow = error instanceof DOMException && error.name === "TimeoutError";
+  return fail("backend_down", slow ? `${BACKEND} zamanında cevap vermedi.` : `${BACKEND} adresinden cevap yok.`);
+}
+
+function isXUrl(url: string | undefined): boolean {
   try {
-    return !!tab?.url && X_HOSTS.has(new URL(tab.url).hostname);
+    return !!url && X_HOSTS.has(new URL(url).hostname);
   } catch {
     return false;
   }
 }
 
 async function health(): Promise<HealthResponse> {
+  const down: HealthResponse = { ok: true, backendUp: false, phase: null, taxonomyVersion: null };
   try {
     const response = await call("/healthz");
-    if (!response.ok) return { ok: true, backendUp: false, phase: null };
-    const body = (await response.json()) as { phase?: string };
-    return { ok: true, backendUp: true, phase: body.phase ?? null };
+    if (!response.ok) return down;
+    const body = (await response.json()) as { status?: string; phase?: string; taxonomy_version?: string };
+    // Another program may listen on this port; ours always names its phase.
+    if (body.status !== "ok" || !body.phase) return down;
+    return { ok: true, backendUp: true, phase: body.phase, taxonomyVersion: body.taxonomy_version ?? null };
   } catch {
-    return { ok: true, backendUp: false, phase: null };
+    return down;
   }
 }
 
+/**
+ * Never cached: the backend stamps the codebook version it runs, so the panel
+ * must show that same codebook and not the one from before a restart.
+ */
 async function taxonomy(): Promise<TaxonomyResponse> {
-  if (taxonomyCache) return { ok: true, taxonomy: taxonomyCache };
   try {
     const response = await call("/api/taxonomy");
     if (!response.ok) return asFailure(response);
-    taxonomyCache = (await response.json()) as Taxonomy;
-    return { ok: true, taxonomy: taxonomyCache };
-  } catch {
-    return fail("backend_down", "Yerel backend'e ulaşılamadı.");
+    return { ok: true, taxonomy: (await response.json()) as Taxonomy };
+  } catch (error) {
+    return unreachable(error);
+  }
+}
+
+async function accounts(handle: string): Promise<AccountsResponse> {
+  try {
+    const response = await call(`/api/accounts?handle=${encodeURIComponent(handle)}`);
+    if (!response.ok) return asFailure(response);
+    const rows = (await response.json()) as { account_id: string }[];
+    return { ok: true, ids: rows.map((row) => row.account_id) };
+  } catch (error) {
+    return unreachable(error);
+  }
+}
+
+class CaptureError extends Error {
+  constructor(
+    readonly kind: Failure["kind"],
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** Refuses unless the requesting tab is the one in front, still on X. */
+async function assertInFront(tabId: number): Promise<number> {
+  const tab = await chrome.tabs.get(tabId);
+  if (!isXUrl(tab.url)) throw new CaptureError("capture_blocked", "Yakalama yalnız x.com sekmesinden yapılabilir.");
+  if (!tab.active) {
+    throw new CaptureError("capture_blocked", "Görüntü alınırken başka bir sekmeye geçildi; hiçbir şey kaydedilmedi.");
+  }
+  return tab.windowId;
+}
+
+async function grab(windowId: number): Promise<Blob> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const dataUrl = await chrome.tabs.captureVisibleTab(windowId, { format: "png" });
+      return await (await fetch(dataUrl)).blob();
+    } catch (error) {
+      if (attempt === 0 && String(error).includes("MAX_CAPTURE_VISIBLE_TAB")) {
+        await wait(1_100);
+        continue;
+      }
+      console.error("captureVisibleTab failed", error);
+      throw new CaptureError(
+        "capture_blocked",
+        "Tarayıcı bu sekmenin görüntüsünü vermedi. Pencerenin açık ve sekmenin önde olduğundan emin olun.",
+      );
+    }
   }
 }
 
 interface Shot {
   viewport: Blob;
   crop: Blob | null;
-  clamped: boolean;
+  coverage: Coverage;
 }
 
-/** Viewport PNG plus a best-effort crop; any crop error means crop = null. */
-async function shoot(windowId: number, rect: CssRect, dpr: number): Promise<Shot> {
-  const dataUrl = await chrome.tabs.captureVisibleTab(windowId, { format: "png" });
-  const viewport = await (await fetch(dataUrl)).blob();
+/** Best-effort crop; any error means viewport only (ADR-005). */
+async function cut(viewport: Blob, state: ShotState): Promise<Shot> {
+  const uncropped: Shot = { viewport, crop: null, coverage: "none" };
   try {
     const bitmap = await createImageBitmap(viewport);
-    const box = cropRect(rect, dpr, bitmap.width, bitmap.height);
-    if (!box) return { viewport, crop: null, clamped: false };
-    const canvas = new OffscreenCanvas(box.sw, box.sh);
-    const context = canvas.getContext("2d");
-    if (!context) return { viewport, crop: null, clamped: false };
-    context.drawImage(bitmap, box.sx, box.sy, box.sw, box.sh, 0, 0, box.sw, box.sh);
-    bitmap.close();
-    return { viewport, crop: await canvas.convertToBlob({ type: "image/png" }), clamped: box.clamped };
-  } catch {
-    return { viewport, crop: null, clamped: false };
+    try {
+      if (!matchesBitmap(state, bitmap.width, bitmap.height)) return uncropped;
+      const box = cropRect(state.rect, state.dpr, bitmap.width, bitmap.height);
+      if (!box) return uncropped;
+      const canvas = new OffscreenCanvas(box.sw, box.sh);
+      const context = canvas.getContext("2d");
+      if (!context) return uncropped;
+      context.drawImage(bitmap, box.sx, box.sy, box.sw, box.sh, 0, 0, box.sw, box.sh);
+      const crop = await canvas.convertToBlob({ type: "image/png" });
+      return { viewport, crop, coverage: box.clamped ? "clipped" : state.covered ? "covered" : "full" };
+    } finally {
+      bitmap.close();
+    }
+  } catch (error) {
+    console.error("crop failed", error);
+    return uncropped;
   }
 }
 
-async function capture(
-  sender: chrome.runtime.MessageSender,
-  meta: CaptureMeta,
-  rect: CssRect,
-  dpr: number,
-): Promise<CaptureResponse> {
-  const tab = sender.tab;
-  if (!tab || tab.windowId === undefined || !isXTab(tab)) {
+async function shoot(tabId: number): Promise<Shot> {
+  const probe = async () => {
+    const state = await chrome.tabs.sendMessage<TabRequest, ProbeResponse>(tabId, { type: "SHOT_PROBE" });
+    if (!state) {
+      throw new CaptureError("post_gone", "Gönderi sayfada artık yok ya da yerine başka bir gönderi geldi.");
+    }
+    return state;
+  };
+  let viewport: Blob | null = null;
+  for (let attempt = 0; attempt < SHOT_ATTEMPTS; attempt++) {
+    if (attempt > 0) await wait(SHOT_GAP_MS);
+    const windowId = await assertInFront(tabId);
+    const before = await probe();
+    viewport = await grab(windowId);
+    await assertInFront(tabId);
+    if (sameState(before, await probe())) return cut(viewport, before);
+  }
+  // The page never stood still. The post was on it, so keep the viewport.
+  return { viewport: viewport!, crop: null, coverage: "none" };
+}
+
+async function capture(sender: chrome.runtime.MessageSender, meta: CaptureMeta): Promise<CaptureResponse> {
+  const tabId = sender.tab?.id;
+  if (tabId === undefined || !isXUrl(sender.tab?.url)) {
     return fail("capture_blocked", "Yakalama yalnız x.com sekmesinden yapılabilir.");
   }
-  const up = await health();
-  if (!up.backendUp) return fail("backend_down", "Yerel backend çalışmıyor.");
-
   let shot: Shot;
   try {
-    shot = await shoot(tab.windowId, rect, dpr);
+    shot = await shoot(tabId);
   } catch (error) {
-    return fail("capture_blocked", `Ekran görüntüsü alınamadı: ${String(error)}`);
+    if (error instanceof CaptureError) return fail(error.kind, error.message);
+    console.error("capture failed", error);
+    return fail("capture_blocked", "Ekran görüntüsü alınamadı.");
+  } finally {
+    // The panel can come back; the upload does not need the page.
+    chrome.tabs.sendMessage<TabRequest>(tabId, { type: "SHOT_DONE" }).catch(() => undefined);
   }
+
   const body = new FormData();
-  const cropFailed = meta.crop_failed || shot.crop === null;
-  body.append("meta", JSON.stringify({ ...meta, crop_failed: cropFailed }));
+  body.append(
+    "meta",
+    JSON.stringify({
+      ...meta,
+      crop_failed: shot.crop === null,
+      extraction: { ...meta.extraction, crop_coverage: shot.coverage },
+    }),
+  );
   body.append("viewport", shot.viewport, "viewport.png");
   if (shot.crop) body.append("crop", shot.crop, "crop.png");
   try {
-    const response = await call("/api/captures", { method: "POST", body });
+    const response = await call("/api/captures", { method: "POST", body }, UPLOAD_MS);
     if (!response.ok) return asFailure(response);
-    const result = (await response.json()) as {
-      evidence_id: number;
-      account_id: string;
-      seq: number;
-      canonical_name: string;
-      screenshot_sha256: string;
-      merged: boolean;
-      crop_failed: boolean;
-    };
-    return { ok: true, ...result, clamped: shot.clamped };
+    const result = (await response.json()) as Omit<Extract<CaptureResponse, { ok: true }>, "ok" | "coverage">;
+    return { ...result, ok: true, coverage: shot.coverage };
   } catch {
-    return fail("backend_down", "Gönderim sırasında backend bağlantısı koptu.");
+    return fail(
+      "backend_down",
+      "Gönderim sırasında backend bağlantısı koptu. Yeniden deneyin; kanıt o arada kaydedildiyse aynı kayıt döner.",
+    );
   }
 }
 
@@ -166,8 +264,8 @@ async function edge(body: EdgeBody): Promise<EdgeResponse> {
     if (!response.ok) return asFailure(response);
     const result = (await response.json()) as { edge_id: number; target_resolved: boolean };
     return { ok: true, ...result };
-  } catch {
-    return fail("backend_down", "Yerel backend'e ulaşılamadı.");
+  } catch (error) {
+    return unreachable(error);
   }
 }
 
@@ -178,14 +276,19 @@ chrome.runtime.onMessage.addListener((message: Request, sender, sendResponse) =>
         return health();
       case "TAXONOMY_GET":
         return taxonomy();
+      case "ACCOUNT_LOOKUP":
+        return accounts(message.handle);
       case "CAPTURE_REQUEST":
-        return capture(sender, message.meta, message.rect, message.dpr);
+        return capture(sender, message.meta);
       case "EDGE_REQUEST":
         return edge(message.edge);
       default:
         return fail("rejected", "Bilinmeyen mesaj.");
     }
   };
-  handle().then(sendResponse, (error: unknown) => sendResponse(fail("server_error", String(error))));
+  handle().then(sendResponse, (error: unknown) => {
+    console.error("message handler failed", error);
+    sendResponse(fail("server_error", "Eklenti beklenmeyen bir hata verdi."));
+  });
   return true; // async response
 });

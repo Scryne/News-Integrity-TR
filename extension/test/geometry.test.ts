@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { cropRect } from "../src/shared/geometry";
+import { cropRect, matchesBitmap, sameState, type ShotState } from "../src/shared/geometry";
 
 describe("cropRect", () => {
   it("is exact at integer dpr", () => {
@@ -27,5 +27,25 @@ describe("cropRect", () => {
     expect(cropRect({ x: 0, y: 900, w: 600, h: 260 }, 1, 1100, 800)).toBeNull();
     expect(cropRect({ x: 0, y: 0, w: Number.NaN, h: 10 }, 1, 100, 100)).toBeNull();
     expect(cropRect({ x: 0, y: 0, w: 10, h: 10 }, 0, 100, 100)).toBeNull();
+  });
+});
+
+describe("is the picture the one that was measured?", () => {
+  const state = (over: Partial<ShotState> = {}): ShotState => ({
+    rect: { x: 10, y: 20, w: 600, h: 200 }, dpr: 1.25, viewport: { w: 1280, h: 800 }, covered: false, ...over,
+  });
+
+  it("accepts rounding, refuses another zoom or window size", () => {
+    expect(matchesBitmap(state(), 1600, 1000)).toBe(true);
+    expect(matchesBitmap(state(), 1601, 999)).toBe(true);
+    expect(matchesBitmap(state({ dpr: 2.5 }), 1600, 1000)).toBe(false);
+    expect(matchesBitmap(state(), 1600, 900)).toBe(false);
+  });
+
+  it("notices any movement", () => {
+    expect(sameState(state(), state({ rect: { x: 10, y: 20.2, w: 600, h: 200 } }))).toBe(true);
+    expect(sameState(state(), state({ rect: { x: 10, y: 24, w: 600, h: 200 } }))).toBe(false);
+    expect(sameState(state(), state({ rect: { x: 10, y: 20, w: 600, h: 230 } }))).toBe(false);
+    expect(sameState(state(), state({ dpr: 1 }))).toBe(false);
   });
 });

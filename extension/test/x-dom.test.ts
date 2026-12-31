@@ -143,6 +143,56 @@ describe("fail soft", () => {
     expect(post.permalink).toBeNull();
     expect(post.restId).toBeNull();
     expect(post.edges).toEqual([]);
-    expect(post.methods.extractor_version).toBe("1.0.0");
+    expect(post.methods.extractor_version).toBe("1.1.0");
+  });
+});
+
+describe("values that must not be invented (1.1.0)", () => {
+  it.each([
+    ["4.213 Takipçi", 4213],
+    ["1,204 Followers", 1204],
+    ["4\u00a0213 abonnés", 4213],
+    ["1\u202f204\u202f000 abonnés", 1204000],
+    ["7 Takipçi", 7],
+    ["12 B Takipçi", null],
+    ["12\u00a0B Takipçi", null],
+    ["1,2 Mn Takipçi", null],
+    ["3 bin Takipçi", null],
+    ["2 milyon Takipçi", null],
+    ["48,2 B Takipçi", null],
+    ["1.2M Followers", null],
+    ["1.204,500 x", null],
+  ])("follower count %s → %s", (text, value) => {
+    expect(parseExactCount(text)).toBe(value);
+  });
+
+  it("keeps emoji and line breaks of the post text", () => {
+    const html = fx.permalink.replace(
+      "Son dakika: köprüde trafik durdu",
+      'Son dakika <img alt="🚨" src="data:,">köprü<br>kapalı',
+    );
+    expect(extractPost(load(html)).text).toBe("Son dakika 🚨köprü\nkapalı");
+  });
+
+  it("says so when X shows only part of a long post", () => {
+    const cut = fx.permalink.replace("</article>", '<a data-testid="tweet-text-show-more-link">Daha fazla göster</a></article>');
+    expect(extractPost(load(cut)).methods.text_method).toBe("tweet-text-truncated");
+    expect(extractPost(load(fx.permalink)).methods.text_method).toBe("tweet-text");
+  });
+
+  it("takes no id when two are offered for the same handle", () => {
+    const twice = fx.permalink.replace("</article>", '<button data-testid="55-follow" aria-label="Takip et @ornekhaber"></button></article>');
+    expect(extractPost(load(twice)).restId).toBeNull();
+  });
+
+  it("takes no id when the line and the link name different accounts", () => {
+    const post = extractPost(load(fx.permalink.replace("<span>@ornekhaber</span>", "<span>@baskaad</span>")));
+    expect(post.restId).toBeNull();
+    expect(post.methods.handle_check).toBe("mismatch:baskaad");
+  });
+
+  it("reads the header on the profile's own tabs, not on other subpages", () => {
+    expect(extractPost(load(fx.profileHeader("4.213"), "/ornekhaber/with_replies")).followerCount?.value).toBe(4213);
+    expect(extractPost(load(fx.profileHeader("4.213"), "/ornekhaber/lists")).followerCount).toBeNull();
   });
 });

@@ -62,7 +62,7 @@ VocabDep = Annotated[taxonomy.Vocabulary, Depends(get_vocab)]
 
 
 class Receipts:
-    """Answers of recent captures, so a retried save is not a second capture.
+    """Answers of recent saves, so a retry is not a second capture or edge.
 
     When the connection drops after the commit, the panel cannot know the
     evidence exists. It retries with the same ``request_id`` and gets the first
@@ -73,7 +73,7 @@ class Receipts:
     LIMIT = 200
 
     def __init__(self) -> None:
-        self.lock = threading.Lock()  # held for the whole capture
+        self.lock = threading.Lock()  # held for the whole save
         self._answers: OrderedDict[str, dict] = OrderedDict()
 
     def get(self, request_id: str | None) -> dict | None:
@@ -152,7 +152,17 @@ def post_edge(
     body: EdgeIn,
     session: SessionDep,
     settings: SettingsDep,
+    receipts: ReceiptsDep,
 ) -> dict:
+    with receipts.lock:
+        answer = receipts.get(body.request_id)
+        if answer is None:
+            answer = _create_edge(body, session, settings)
+            receipts.put(body.request_id, answer)
+    return answer
+
+
+def _create_edge(body: EdgeIn, session: Session, settings: Settings) -> dict:
     try:
         begin_write(session)
         for party in (body.source, body.target):

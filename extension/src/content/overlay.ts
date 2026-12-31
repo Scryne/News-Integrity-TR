@@ -1,171 +1,90 @@
 /**
- * The evidence panel: an open Shadow DOM docked to the right edge (DESIGN.md).
+ * What the panel shows: the capture form and the edge form (DESIGN.md).
  *
- * All CSS lives inside the shadow root — X's styles cannot leak in, ours cannot
- * leak out. Text from the page (post text, handles) is only ever set through
- * `textContent`, never parsed as HTML. The panel hides itself while the service
- * worker takes the screenshot, so it never appears in the evidence.
+ * Each form is built once and stays in place; a problem or a failure only fills
+ * the alert area, so nothing typed, focused or scrolled is lost. What was typed
+ * for a post is also kept as a draft until it is saved.
  */
 
 import type {
+  AccountsResponse,
+  CaptureMeta,
   CaptureResponse,
   EdgeResponse,
   Failure,
   HealthResponse,
-  Request,
   Taxonomy,
   TaxonomyResponse,
 } from "../shared/messages";
-import { STYLES } from "./overlay-styles";
-import { buildCaptureMeta, buildEdgeBody } from "./meta";
+import { send } from "./client";
+import { h, type Child } from "./dom";
+import {
+  buildCaptureMeta,
+  buildEdgeBody,
+  NO_ID,
+  refreshed,
+  type Field,
+  type Problem,
+  type TypedId,
+} from "./meta";
+import { Panel } from "./panel";
+import { nextFrame } from "./viewport";
 import type { EdgeCandidate, Extraction } from "./x-dom";
 
-type Child = Node | string | null | undefined | false;
-
-function h<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  props: Record<string, string | boolean | ((event: Event) => void)> = {},
-  ...children: Child[]
-): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag);
-  for (const [key, value] of Object.entries(props)) {
-    if (typeof value === "function") el.addEventListener(key.slice(2).toLowerCase(), value);
-    else if (value === true) el.setAttribute(key, "");
-    else if (value !== false) el.setAttribute(key, value);
-  }
-  for (const child of children) {
-    if (child === null || child === undefined || child === false) continue;
-    el.append(typeof child === "string" ? document.createTextNode(child) : child);
-  }
-  return el;
-}
-
-function send<T>(message: Request): Promise<T> {
-  return chrome.runtime.sendMessage(message) as Promise<T>;
-}
-
-const EDGE_LABEL: Record<string, string> = {
+const EDGE_LABEL: Record<EdgeCandidate["edgeType"], string> = {
   quote: "Alıntı",
   reply: "Yanıt",
   retweet: "Yeniden paylaşım",
   mention: "Anma",
 };
 
-const BACKEND_HINT = "Backend klasöründe `python -m app.main` ile başlatın, sonra yeniden deneyin.";
+/** The post on the page, as index.ts keeps track of it. */
+export interface PostHooks {
+  /** The button that opened the panel, or its replacement if X redrew the row. */
+  opener(): HTMLElement | null;
+}
 
-export interface CaptureHooks {
-  /** Hide decorations and scroll the post into view; returns its fresh rect. */
-  prepare(): Promise<{ rect: { x: number; y: number; w: number; h: number }; dpr: number }>;
+export interface CaptureHooks extends PostHooks {
+  /**
+   * Finds the same post again, reads it afresh, hides our buttons and brings it
+   * into view. Null when the post is no longer on the page.
+   */
+  prepare(): Promise<Extraction | null>;
   restore(): void;
 }
 
-class Panel {
-  private host: HTMLElement;
-  private root: ShadowRoot;
-  private body!: HTMLElement;
-  private footer!: HTMLElement;
-  private previousFocus: Element | null = null;
+const panel = new Panel();
 
-  constructor() {
-    this.host = document.createElement("nit-panel");
-    this.host.style.all = "initial";
-    this.root = this.host.attachShadow({ mode: "open" });
-    this.root.addEventListener("keydown", (event) => this.onKey(event as KeyboardEvent));
-  }
+/** The worker has the picture; the panel may come back before the upload ends. */
+export function shotDone(): void {
+  panel.setHidden(false);
+}
 
-  open(title: string, subtitle: string): void {
-    this.previousFocus = document.activeElement;
-    this.root.replaceChildren(
-      h("style", {}, STYLES),
-      h(
-        "section",
-        { class: "panel", role: "dialog", "aria-modal": "true", "aria-labelledby": "nit-title" },
-        h(
-          "header",
-          { class: "head" },
-          h("div", {}, h("h2", { id: "nit-title" }, title), h("p", { class: "sub" }, subtitle)),
-          h("button", { class: "icon", type: "button", "aria-label": "Paneli kapat", onclick: () => this.close() }, "✕"),
-        ),
-        (this.body = h("div", { class: "body" })),
-        (this.footer = h("footer", { class: "foot" })),
-      ),
-    );
-    if (!this.host.isConnected) document.documentElement.append(this.host);
-    this.host.hidden = false;
-    this.focusFirst();
-  }
-
-  close(): void {
-    this.host.remove();
-    if (this.previousFocus instanceof HTMLElement) this.previousFocus.focus({ preventScroll: true });
-  }
-
-  setHidden(hidden: boolean): void {
-    this.host.style.visibility = hidden ? "hidden" : "visible";
-  }
-
-  content(...children: Child[]): void {
-    this.body.replaceChildren(...(children.filter(Boolean) as (Node | string)[]));
-  }
-
-  actions(...children: Child[]): void {
-    this.footer.replaceChildren(...(children.filter(Boolean) as (Node | string)[]));
-  }
-
-  focusFirst(): void {
-    const target = this.root.querySelector<HTMLElement>("[data-autofocus], input, select, textarea, button");
-    target?.focus({ preventScroll: true });
-  }
-
-  private onKey(event: KeyboardEvent): void {
-    if (event.key === "Escape") {
-      event.stopPropagation();
-      this.close();
-      return;
+/** An unanswered save keeps its id, so a retry cannot record it twice. */
+class RequestIds {
+  private key = "";
+  private id = "";
+  for(form: unknown): string {
+    const key = JSON.stringify(form);
+    if (key !== this.key) {
+      this.key = key;
+      this.id = crypto.randomUUID();
     }
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-      event.preventDefault();
-      this.root.querySelector<HTMLButtonElement>("button.primary:not([disabled])")?.click();
-      return;
-    }
-    if (event.key !== "Tab") return;
-    const focusable = Array.from(
-      this.root.querySelectorAll<HTMLElement>("button:not([disabled]), input, select, textarea, [tabindex='0']"),
-    );
-    if (focusable.length === 0) return;
-    const first = focusable[0]!;
-    const last = focusable[focusable.length - 1]!;
-    const active = this.root.activeElement;
-    if (event.shiftKey && active === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && active === last) {
-      event.preventDefault();
-      first.focus();
-    }
-    // Keep X's own keyboard shortcuts (j/k/l…) from firing while typing here.
-    event.stopPropagation();
+    return this.id;
   }
 }
 
-let panel: Panel | null = null;
-function getPanel(): Panel {
-  panel ??= new Panel();
-  return panel;
-}
+// --- shared pieces ---------------------------------------------------------------
 
 function shortTime(iso: string | null): string {
-  if (!iso) return "zaman okunamadı";
-  try {
-    return new Date(iso).toLocaleString("tr-TR", { dateStyle: "medium", timeStyle: "short" });
-  } catch {
-    return iso;
-  }
+  const date = iso ? new Date(iso) : null;
+  if (!date || Number.isNaN(date.getTime())) return "zaman okunamadı";
+  return date.toLocaleString("tr-TR", { dateStyle: "medium", timeStyle: "short" });
 }
 
 function summary(extraction: Extraction): HTMLElement {
-  const permalink = extraction.permalink;
-  const text = extraction.text ?? "(metin yok ya da yalnız medya)";
+  const { permalink, methods } = extraction;
+  const mismatch = methods.handle_check?.replace("mismatch:", "@");
   return h(
     "div",
     { class: "summary" },
@@ -175,19 +94,183 @@ function summary(extraction: Extraction): HTMLElement {
       h("span", { class: "handle" }, permalink ? `@${permalink.handle}` : "@?"),
       h("span", { class: "muted" }, shortTime(permalink?.postedAt ?? null)),
     ),
-    h("p", { class: "text" }, text.length > 220 ? `${text.slice(0, 220)}…` : text),
-    permalink ? h("p", { class: "mono muted" }, `gönderi ${permalink.postId}`) : null,
+    h("p", { class: "text" }, extraction.text ?? "(metin yok ya da yalnız medya)"),
+    permalink && h("p", { class: "mono muted" }, `gönderi ${permalink.postId}`),
+    methods.text_method === "tweet-text-truncated" &&
+      h("p", { class: "caution" }, "X bu metni kısaltmış. Tamamını saklamak için gönderide “Daha fazla göster”e basıp öyle kaydedin."),
+    mismatch &&
+      h("p", { class: "caution" }, `Satırda ${mismatch}, bağlantıda @${permalink?.handle} yazıyor; bu yüzden kimlik okunmadı.`),
   );
 }
 
-function identityBlock(extraction: Extraction, manual: HTMLInputElement): HTMLElement {
+const VIA: Record<string, string> = {
+  "dom-anchor": "takip düğmesinden",
+  "profile-header": "profil başlığından",
+  hovercard: "açık karttan",
+};
+
+interface IdField {
+  node: HTMLElement;
+  input: HTMLInputElement;
+}
+
+/**
+ * A rest_id the page did not show: typed, or taken from the archive when this
+ * handle is already recorded. The choice is the researcher's and its origin is
+ * kept as the method; the panel fills nothing in by itself.
+ */
+function idField(id: string, label: Child[], handle: string | null, slot: TypedId): IdField {
+  const input = h("input", {
+    id, inputmode: "numeric", autocomplete: "off", spellcheck: "false", maxlength: "25", placeholder: "ör. 1234567890123456789",
+  });
+  input.value = slot.value;
+  input.addEventListener("input", () => Object.assign(slot, { value: input.value, method: "manual" }));
+  const known = h("div", { class: "known", hidden: true });
+  if (handle) {
+    void send<AccountsResponse>({ type: "ACCOUNT_LOOKUP", handle }).then((response) => {
+      if (!response.ok || response.ids.length === 0) return;
+      known.hidden = false;
+      known.replaceChildren(
+        h("p", { class: "muted" }, response.ids.length > 1 ? `@${handle} adı birden çok kayıtlı hesapta geçiyor:` : `@${handle} daha önce kaydedilmiş:`),
+        ...response.ids.map((value) =>
+          h(
+            "button",
+            {
+              class: "ghost small", type: "button",
+              onclick: () => {
+                Object.assign(slot, { value, method: "known-account" });
+                input.value = value;
+                input.focus();
+              },
+            },
+            "Kayıtlı kimliği kullan ",
+            h("span", { class: "mono" }, value),
+          ),
+        ),
+      );
+    });
+  }
+  return { input, node: h("div", { class: "field" }, h("label", { for: id }, ...label), input, known) };
+}
+
+function problemList(problems: Problem[]): HTMLElement {
+  return h(
+    "ul",
+    { class: "notice warn", role: "alert", id: "nit-problems" },
+    ...problems.map((p) => h("li", {}, p.message)),
+  );
+}
+
+/** Marks the fields the problems belong to and moves to the first one. */
+function markFields(fields: Partial<Record<Field, HTMLElement>>, problems: Problem[]): void {
+  const wrong = new Set(problems.map((p) => p.field));
+  let first: HTMLElement | null = null;
+  for (const [name, el] of Object.entries(fields) as [Field, HTMLElement][]) {
+    const bad = wrong.has(name);
+    if (bad) el.setAttribute("aria-describedby", "nit-problems");
+    else if (el.getAttribute("aria-describedby") === "nit-problems") el.removeAttribute("aria-describedby");
+    const control = el.matches("input, select") ? el : el.querySelector<HTMLElement>("input");
+    if (el === control) el.setAttribute("aria-invalid", String(bad));
+    el.classList.toggle("invalid", bad);
+    if (bad) first ??= control;
+  }
+  first?.focus();
+}
+
+const FAILURE_TITLE: Record<Failure["kind"], string> = {
+  backend_down: "Yerel backend'e ulaşılamıyor",
+  rejected: "Kayıt reddedildi",
+  identity_conflict: "Bu kimlik kayıtlarla çelişiyor",
+  server_error: "Kayıt tamamlanamadı",
+  capture_blocked: "Ekran görüntüsü alınamadı",
+  post_gone: "Gönderi artık sayfada değil",
+  stale_extension: "Sayfanın yenilenmesi gerekiyor",
+};
+
+function failureHint(kind: Failure["kind"]): Child[] {
+  switch (kind) {
+    case "backend_down":
+      return ["Çalışmıyorsa ", h("code", {}, "backend"), " klasöründe ", h("code", {}, "python -m app.main"), " ile başlatın, sonra yeniden deneyin."];
+    case "rejected":
+      return ["Girdikleriniz duruyor; düzeltip yeniden deneyin."];
+    case "identity_conflict":
+      return []; // the backend's reason already says what to check
+    case "post_gone":
+      return ["Gönderiyi yeniden ekrana getirip “Yakala”ya basın; kodlamanız o gönderi için saklanır."];
+    case "stale_extension":
+      return ["Sayfa yenilenince bu paneldeki bilgiler silinir; notunuzu önce kopyalayın."];
+    default:
+      return ["Girdikleriniz duruyor; yeniden deneyebilirsiniz."];
+  }
+}
+
+function failureView(failure: Failure, retry: (confirmed: boolean) => void): HTMLElement {
+  const hint = failureHint(failure.kind);
+  const button = (label: string, onclick: () => void) => h("button", { class: "ghost", type: "button", onclick }, label);
+  return h(
+    "div",
+    { class: "notice danger", role: "alert" },
+    h("strong", {}, FAILURE_TITLE[failure.kind]),
+    h("p", { class: "reason" }, failure.error),
+    hint.length > 0 && h("p", { class: "muted" }, ...hint),
+    failure.kind === "stale_extension"
+      ? button("Sayfayı yenile", () => location.reload())
+      : failure.kind === "identity_conflict"
+        ? button("Yine de bu kimlikle kaydet", () => retry(true))
+        : failure.kind !== "post_gone" && button("Yeniden dene", () => retry(false)),
+  );
+}
+
+function closeAction(): HTMLElement {
+  return h("button", { class: "primary", type: "button", onclick: () => panel.close() }, "Kapat");
+}
+
+function formActions(label: string, save: () => void): HTMLButtonElement {
+  const button = h("button", { class: "primary", type: "button", onclick: () => save() }, label);
+  panel.actions(
+    h("span", { class: "muted kbd" }, "Ctrl+Enter kaydeder · Esc kapatır"),
+    h("button", { class: "ghost", type: "button", onclick: () => panel.close() }, "Vazgeç"),
+    button,
+  );
+  return button;
+}
+
+async function whileBusy<T>(button: HTMLButtonElement, work: () => Promise<T>): Promise<T> {
+  const label = button.textContent;
+  button.textContent = "Kaydediliyor…";
+  panel.setBusy(true);
+  try {
+    return await work();
+  } finally {
+    panel.setBusy(false);
+    button.textContent = label;
+  }
+}
+
+// --- capture ---------------------------------------------------------------------
+
+interface CaptureDraft {
+  codes: Set<string>;
+  category: string;
+  note: string;
+  authorId: TypedId;
+  /** Index into the inline candidates; -1 is "do not record". */
+  edge: number;
+}
+
+const drafts = new Map<string, CaptureDraft>();
+
+function started(draft: CaptureDraft): boolean {
+  return draft.codes.size > 0 || !!draft.category || !!draft.note.trim() || !!draft.authorId.value.trim();
+}
+
+function identityBlock(extraction: Extraction, field: IdField | null): HTMLElement {
   if (extraction.restId) {
-    const via = extraction.restId.method === "dom-anchor" ? "takip düğmesinden" : extraction.restId.method === "profile-header" ? "profil başlığından" : "açık kartından";
     return h(
       "div",
       { class: "identity ok" },
       h("span", { class: "dot", "aria-hidden": "true" }),
-      h("span", {}, "Kimlik doğrulandı ", h("span", { class: "muted" }, `(${via})`)),
+      h("span", {}, "Kimlik doğrulandı ", h("span", { class: "muted" }, `(${VIA[extraction.restId.method] ?? extraction.restId.method})`)),
       h("span", { class: "mono" }, extraction.restId.value),
     );
   }
@@ -196,81 +279,46 @@ function identityBlock(extraction: Extraction, manual: HTMLInputElement): HTMLEl
     { class: "identity warn" },
     h("p", {}, h("strong", {}, "Yazarın kimliği bu satırdan okunamadı. "),
       "Takip ettiğiniz hesaplarda ve zaman akışında X kimliği göstermez. Yazarın profiline gidip oradan yakalayın ya da kimliği girin."),
-    h("label", { for: "nit-restid" }, "Yazarın sayısal kimliği (rest_id)"),
-    manual,
+    field?.node,
   );
 }
 
-function failureView(failure: Failure, retry: () => void): HTMLElement {
-  const title =
-    failure.kind === "backend_down" ? "Yerel backend çalışmıyor" :
-    failure.kind === "rejected" ? "Kayıt reddedildi" :
-    failure.kind === "capture_blocked" ? "Ekran görüntüsü alınamadı" : "Backend bir hata döndürdü";
-  const hint = failure.kind === "backend_down" ? BACKEND_HINT :
-    failure.kind === "rejected" ? "Girdiğiniz bilgiler korunuyor; düzeltip yeniden deneyin." :
-    "Girdiğiniz bilgiler korunuyor; yeniden deneyebilirsiniz.";
+function codePicker(taxonomy: Taxonomy, selected: Set<string>): HTMLElement {
+  const count = h("span", { class: "count", role: "status" });
+  const update = () => (count.textContent = selected.size ? `${selected.size} kod seçili` : "En az bir kod seçin");
+  update();
+  const chip = (code: Taxonomy["codes"][number]) => {
+    const id = `nit-code-${code.code}`;
+    const input = h("input", { type: "checkbox", value: code.code, id, "aria-describedby": `${id}-def` });
+    input.checked = selected.has(code.code);
+    input.addEventListener("change", () => {
+      if (input.checked) selected.add(code.code);
+      else selected.delete(code.code);
+      update();
+    });
+    const definition = [code.description, code.international_equivalent && `EN: ${code.international_equivalent}`].filter(Boolean);
+    return h(
+      "label",
+      { class: "chip", for: id, title: definition.join("\n") },
+      input,
+      h("span", { class: "code mono" }, code.code),
+      h("span", { class: "label" }, code.label),
+      // Shown once the code is chosen: the moment to compare it with the post.
+      h("span", { class: "def", id: `${id}-def` }, definition.join(" · ")),
+    );
+  };
   return h(
     "div",
-    { class: "notice danger", role: "alert" },
-    h("strong", {}, title),
-    h("p", {}, failure.error),
-    h("p", { class: "muted" }, hint),
-    h("button", { class: "ghost", type: "button", onclick: retry }, "Yeniden dene"),
-  );
-}
-
-function chips(taxonomy: Taxonomy, selected: Set<string>): HTMLElement {
-  const groups = Object.entries(taxonomy.groups);
-  return h(
-    "div",
-    { class: "groups" },
-    ...groups.map(([prefix, label]) =>
+    { class: "groups", role: "group", "aria-labelledby": "nit-codes" },
+    h("div", { class: "row" }, h("span", { id: "nit-codes", class: "heading" }, "Kodlar"), count),
+    ...Object.entries(taxonomy.groups).map(([prefix, label]) =>
       h(
         "fieldset",
         { class: "group" },
         h("legend", {}, h("span", { class: "mono" }, prefix), ` ${label}`),
-        h(
-          "div",
-          { class: "chips" },
-          ...taxonomy.codes
-            .filter((c) => c.group_prefix === prefix)
-            .map((code) => {
-              const input = h("input", { type: "checkbox", value: code.code, id: `nit-code-${code.code}` });
-              input.checked = selected.has(code.code);
-              input.addEventListener("change", () => {
-                if (input.checked) selected.add(code.code);
-                else selected.delete(code.code);
-              });
-              const tip = [code.description, code.international_equivalent && `EN: ${code.international_equivalent}`]
-                .filter(Boolean)
-                .join("\n");
-              return h(
-                "label",
-                { class: "chip", for: `nit-code-${code.code}`, title: tip },
-                input,
-                h("span", { class: "code mono" }, code.code),
-                h("span", { class: "label" }, code.label),
-              );
-            }),
-        ),
+        h("div", { class: "chips" }, ...taxonomy.codes.filter((c) => c.group_prefix === prefix).map(chip)),
       ),
     ),
-  );
-}
-
-function stamp(result: Extract<CaptureResponse, { ok: true }>): HTMLElement {
-  return h(
-    "div",
-    { class: "stamp", role: "status" },
-    h("p", { class: "stamp-title" }, result.merged ? "Bekleyen kayıt tamamlandı" : "Kanıt kaydedildi"),
-    h("p", { class: "mono" }, result.canonical_name.replace(/\.png$/, "")),
-    h("p", { class: "mono muted" }, `sha256 ${result.screenshot_sha256.slice(0, 12)}…`),
-    result.crop_failed
-      ? h("p", { class: "muted" }, "Kırpma yapılamadı; görünür alanın tamamı birincil görüntü olarak saklandı.")
-      : result.clamped
-        ? h("p", { class: "muted" }, "Gönderinin bir kısmı ekran dışındaydı; görünen bölüm kırpıldı, tam ekran da saklandı.")
-        : null,
-    h("p", { class: "muted" }, "Arşiv işleri kuyruğa alındı."),
   );
 }
 
@@ -279,247 +327,371 @@ function stamp(result: Extract<CaptureResponse, { ok: true }>): HTMLElement {
  * The researcher sees the coding they committed next to the seal, not only a hash
  * (2026-11-13 review: the success view showed the seal on an otherwise empty panel).
  */
-function recorded(taxonomy: Taxonomy, categoryKey: string, codes: string[]): HTMLElement {
-  const category = taxonomy.categories.find((c) => c.key === categoryKey)?.label ?? categoryKey;
+function recorded(taxonomy: Taxonomy, meta: CaptureMeta): HTMLElement {
   return h(
     "div",
     { class: "recorded" },
     h("p", { class: "label" }, "Kaydedilen kodlama"),
-    h("p", {}, category),
+    h("p", {}, taxonomy.categories.find((c) => c.key === meta.category)?.label ?? meta.category),
     h(
       "ul",
       { class: "recorded-codes" },
-      ...codes.map((code) =>
+      ...meta.codes.map((code) =>
         h("li", {}, h("span", { class: "mono" }, code), h("span", {}, taxonomy.codes.find((c) => c.code === code)?.label ?? "")),
       ),
     ),
   );
 }
 
-async function loadTaxonomy(p: Panel, onReady: (taxonomy: Taxonomy) => void): Promise<void> {
-  p.content(h("div", { class: "skeleton", "aria-busy": "true" }, "Kod listesi yükleniyor…"));
-  p.actions();
-  let response: TaxonomyResponse;
-  try {
-    response = await send<TaxonomyResponse>({ type: "TAXONOMY_GET" });
-  } catch (error) {
-    response = { ok: false, kind: "server_error", error: String(error) };
-  }
-  if (!response.ok) {
-    p.content(failureView(response, () => void loadTaxonomy(p, onReady)));
-    return;
-  }
-  onReady(response.taxonomy);
+const COVERAGE_NOTE: Record<Extract<CaptureResponse, { ok: true }>["coverage"], string | null> = {
+  full: null,
+  clipped: "Gönderinin bir kısmı ekran dışındaydı; görünen bölüm kırpıldı, tam ekran da saklandı.",
+  covered: "Gönderinin bir kısmının üstünde sayfanın başka bir öğesi vardı; görüntüyü denetleyin, gerekirse yeniden yakalayın.",
+  none: "Kırpma yapılamadı; görünür alanın tamamı birincil görüntü olarak saklandı.",
+};
+
+function stamp(result: Extract<CaptureResponse, { ok: true }>): HTMLElement {
+  const coverage = COVERAGE_NOTE[result.crop_failed ? "none" : result.coverage];
+  return h(
+    "div",
+    { class: "stamp", role: "status" },
+    h("p", { class: "stamp-title" }, result.merged ? "Bekleyen kayıt tamamlandı" : "Kanıt kaydedildi"),
+    h("p", { class: "mono" }, result.canonical_name.replace(/\.png$/, "")),
+    h("p", { class: "mono muted" }, `sha256 ${result.screenshot_sha256.slice(0, 12)}…`),
+    coverage && h("p", { class: "muted" }, coverage),
+    result.replayed && h("p", { class: "muted" }, "Bu kayıt önceki denemede yazılmıştı; ikinci bir kayıt açılmadı."),
+    result.clock_suspect &&
+      h("p", { class: "caution" }, "Bilgisayarın saati gönderinin zamanından geride. Yakalama zamanı yanlış olabilir; saati düzeltip yeniden yakalayın."),
+    h("p", { class: "muted" }, "Arşiv işleri kuyruğa alındı."),
+  );
 }
 
-export function openCaptureOverlay(extraction: Extraction, hooks: CaptureHooks): void {
-  const p = getPanel();
-  p.open("Kanıt yakala", "Kodları seçin; kaydettiğinizde ekran görüntüsü alınır.");
-  // Form state lives outside render(), so a validation problem or a backend
-  // outage re-renders the panel without losing anything already typed.
-  const selected = new Set<string>();
-  const kept = { category: "", note: "" };
-  const manual = h("input", {
-    id: "nit-restid", inputmode: "numeric", autocomplete: "off", spellcheck: "false",
-    placeholder: "ör. 1234567890123456789",
-  });
-  const inlineCandidates = extraction.edges.filter((e) => e.edgeType !== "retweet");
-  let inlineEdge: EdgeCandidate | null = inlineCandidates.find((e) => e.edgeType === "quote") ?? null;
+interface Codebook {
+  taxonomy: Taxonomy;
+  phase: string | null;
+}
 
-  const render = (taxonomy: Taxonomy, problems: string[] = [], failure: Failure | null = null) => {
+/** The codebook and the phase the backend will stamp, or the reason there is none. */
+async function loadCodebook(): Promise<Codebook | Failure> {
+  const [taxonomy, health] = await Promise.all([
+    send<TaxonomyResponse>({ type: "TAXONOMY_GET" }),
+    send<HealthResponse>({ type: "HEALTH_CHECK" }),
+  ]);
+  if (!taxonomy.ok) return taxonomy;
+  return { taxonomy: taxonomy.taxonomy, phase: health.ok ? health.phase : null };
+}
+
+export function openCaptureOverlay(opened: Extraction, hooks: CaptureHooks): void {
+  const current = panel.open("Kanıt yakala", "Kodları seçin; kaydettiğinizde ekran görüntüsü alınır.", hooks.opener);
+  if (!current) return;
+  const postId = opened.permalink?.postId ?? null;
+  const candidates = opened.edges.filter((e) => e.edgeType !== "retweet");
+  const blank = (): CaptureDraft => ({
+    codes: new Set(), category: "", note: "", authorId: { ...NO_ID }, edge: candidates.findIndex((e) => e.edgeType === "quote"),
+  });
+  let draft = (postId && drafts.get(postId)) || blank();
+  if (postId) drafts.set(postId, draft);
+  const requestIds = new RequestIds();
+
+  const load = async (notice: string | null = null) => {
+    panel.content(h("div", { class: "skeleton", role: "status" }, "Kod listesi yükleniyor…"));
+    panel.alert();
+    panel.actions();
+    const book = await loadCodebook();
+    if (!current()) return;
+    if ("ok" in book) {
+      panel.content(summary(opened), failureView(book, () => void load(notice)));
+      return;
+    }
+    show(book, notice);
+  };
+
+  const show = ({ taxonomy, phase }: Codebook, notice: string | null) => {
+    panel.setStatus([phase && `aşama ${phase}`, `kod kitabı ${taxonomy.version}`].filter(Boolean).join(" · "));
+    // A code or category may be gone after a codebook update.
+    for (const code of draft.codes) if (!taxonomy.codes.some((c) => c.code === code)) draft.codes.delete(code);
+    if (!taxonomy.categories.some((c) => c.key === draft.category)) draft.category = "";
+
+    const author = opened.restId
+      ? null
+      : idField("nit-restid", ["Yazarın sayısal kimliği (rest_id)"], opened.permalink?.handle ?? null, draft.authorId);
     const category = h(
       "select",
       { id: "nit-category", required: true },
       h("option", { value: "" }, "Kategori seçin"),
       ...taxonomy.categories.map((c) => h("option", { value: c.key }, c.label)),
     );
-    category.value = kept.category;
-    category.addEventListener("change", () => (kept.category = category.value));
-    const note = h("textarea", { id: "nit-note", rows: "2", placeholder: "Bağlam, kaynak, dikkat çeken ayrıntı" });
-    note.value = kept.note;
-    note.addEventListener("input", () => (kept.note = note.value));
+    category.value = draft.category;
+    category.addEventListener("change", () => (draft.category = category.value));
+    const note = h("textarea", { id: "nit-note", rows: "2", maxlength: "5000", placeholder: "Bağlam, kaynak, dikkat çeken ayrıntı" });
+    note.value = draft.note;
+    note.addEventListener("input", () => (draft.note = note.value));
+    const codes = codePicker(taxonomy, draft.codes);
 
-    const edgeBox = inlineCandidates.length
-      ? h(
-          "fieldset",
-          { class: "edgebox" },
-          h("legend", {}, "Etkileşimi de kaydet"),
-          ...[...inlineCandidates, null].map((candidate, index) => {
-            const radio = h("input", { type: "radio", name: "nit-inline-edge", id: `nit-ie-${index}` });
-            radio.checked = candidate === inlineEdge;
-            radio.addEventListener("change", () => (inlineEdge = candidate));
-            return h(
-              "label",
-              { class: "radio", for: `nit-ie-${index}` },
-              radio,
-              candidate
-                ? h("span", {}, `${EDGE_LABEL[candidate.edgeType]} → `, h("span", { class: "mono" }, `@${candidate.target.handle}`))
-                : h("span", {}, "Kaydetme"),
-            );
-          }),
-        )
-      : null;
+    const edgeChoice = (index: number, ...label: Child[]) => {
+      const radio = h("input", { type: "radio", name: "nit-inline-edge", id: `nit-ie-${index}` });
+      radio.checked = index === draft.edge;
+      radio.addEventListener("change", () => (draft.edge = index));
+      return h("label", { class: "radio", for: `nit-ie-${index}` }, radio, h("span", {}, ...label));
+    };
+    const edgeBox =
+      candidates.length > 0 &&
+      h(
+        "fieldset",
+        { class: "edgebox" },
+        h("legend", {}, "Etkileşimi de kaydet"),
+        ...candidates.map((c, index) =>
+          edgeChoice(index, `${EDGE_LABEL[c.edgeType]} → `, h("span", { class: "mono" }, `@${c.target.handle}`)),
+        ),
+        edgeChoice(-1, "Kaydetme"),
+      );
 
-    const save = h("button", { class: "primary", type: "button" }, "Kanıtı kaydet");
-    save.addEventListener("click", async () => {
-      const built = buildCaptureMeta(extraction, {
-        category: kept.category,
-        codes: taxonomy.codes.map((c) => c.code).filter((c) => selected.has(c)),
-        note: kept.note,
-        manualRestId: manual.value,
-        inlineEdge,
-      });
-      if (!built.ok) {
-        render(taxonomy, built.problems);
-        return;
-      }
-      save.disabled = true;
-      save.textContent = "Kaydediliyor…";
-      let response: CaptureResponse;
-      try {
-        const { rect, dpr } = await hooks.prepare();
-        p.setHidden(true);
-        // Two frames: the hidden panel and buttons are gone from the compositor
-        // before the worker grabs the viewport.
-        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        response = await send<CaptureResponse>({ type: "CAPTURE_REQUEST", meta: built.value, rect, dpr });
-      } catch (error) {
-        response = { ok: false, kind: "server_error", error: String(error) };
-      } finally {
-        p.setHidden(false);
-        hooks.restore();
-      }
-      if (response.ok) {
-        p.content(summary(extraction), recorded(taxonomy, built.value.category, built.value.codes), stamp(response));
-        p.actions(h("button", { class: "primary", type: "button", "data-autofocus": true, onclick: () => p.close() }, "Kapat"));
-        p.focusFirst();
-        return;
-      }
-      render(taxonomy, [], response);
-    });
-
-    p.content(
-      summary(extraction),
-      failure ? failureView(failure, () => save.click()) : null,
-      problems.length ? h("ul", { class: "notice warn", role: "alert" }, ...problems.map((x) => h("li", {}, x))) : null,
-      identityBlock(extraction, manual),
+    const restored = started(draft) && !notice;
+    panel.content(
+      summary(opened),
+      notice && h("p", { class: "notice plain", role: "status" }, notice),
+      restored &&
+        h(
+          "div",
+          { class: "notice plain", role: "status" },
+          h("p", {}, "Bu gönderi için yarım kalan kodlama geri yüklendi."),
+          h("button", {
+            class: "ghost small", type: "button",
+            onclick: () => {
+              draft = blank();
+              if (postId) drafts.set(postId, draft);
+              panel.alert();
+              show({ taxonomy, phase }, null);
+              panel.focus("#nit-category");
+            },
+          }, "Temizle"),
+        ),
+      identityBlock(opened, author),
       h("div", { class: "field" }, h("label", { for: "nit-category" }, "Kategori"), category),
-      chips(taxonomy, selected),
+      codes,
       h("div", { class: "field" }, h("label", { for: "nit-note" }, "Not ", h("span", { class: "muted" }, "(isteğe bağlı)")), note),
       edgeBox,
     );
-    p.actions(
-      h("span", { class: "muted kbd" }, "Ctrl+Enter kaydeder · Esc kapatır"),
-      h("button", { class: "ghost", type: "button", onclick: () => p.close() }, "Vazgeç"),
-      save,
-    );
+
+    const fields = { ...(author && { rest_id: author.input }), category, codes };
+    const build = (extraction: Extraction) =>
+      buildCaptureMeta(extraction, {
+        category: draft.category,
+        codes: taxonomy.codes.map((c) => c.code).filter((c) => draft.codes.has(c)),
+        note: draft.note,
+        authorId: draft.authorId,
+        inlineEdge: candidates[draft.edge] ?? null,
+      });
+
+    /** Hides the panel only for the picture itself. */
+    const shoot = async (confirmed: boolean): Promise<{ meta: CaptureMeta; response: CaptureResponse } | Failure> => {
+      const gone: Failure = {
+        ok: false, kind: "post_gone", error: "Sayfa bu arada değişti; panelin açıldığı gönderi bulunamadı. Hiçbir şey kaydedilmedi.",
+      };
+      try {
+        const now = await hooks.prepare();
+        const extraction = now && refreshed(opened, now);
+        if (!extraction) return gone;
+        const built = build(extraction);
+        if (!built.ok) return { ok: false, kind: "rejected", error: built.problems.map((p) => p.message).join(" ") };
+        const request_id = requestIds.for({ ...draft, codes: built.value.codes });
+        const meta: CaptureMeta = { ...built.value, confirm_identity: confirmed, request_id };
+        panel.setHidden(true);
+        // Two frames: the hidden panel and buttons are gone from the compositor
+        // before the worker grabs the viewport.
+        await nextFrame();
+        await nextFrame();
+        return { meta, response: await send<Extract<CaptureResponse, { ok: true }>>({ type: "CAPTURE_REQUEST", meta }) };
+      } finally {
+        panel.setHidden(false);
+        hooks.restore();
+      }
+    };
+
+    const save = async (confirmed = false): Promise<void> => {
+      if (panel.busy) return;
+      const problems = ((built) => (built.ok ? [] : built.problems))(build(opened));
+      panel.alert(problems.length > 0 && problemList(problems));
+      markFields(fields, problems);
+      if (problems.length) return;
+
+      let stale: string | null = null;
+      const result = await whileBusy(button, async () => {
+        const health = await send<HealthResponse>({ type: "HEALTH_CHECK" });
+        if (!health.ok) return health;
+        if (!health.backendUp) {
+          return { ok: false, kind: "backend_down", error: "Kaydetmeden önceki yoklamaya cevap gelmedi." } satisfies Failure;
+        }
+        if (health.taxonomyVersion !== taxonomy.version || (phase !== null && health.phase !== phase)) {
+          stale = "Backend yeniden başlatılmış; kod kitabı ya da aşama değişti. Seçimlerinizi gözden geçirip yeniden kaydedin.";
+          return null;
+        }
+        return shoot(confirmed);
+      });
+      if (stale) return load(stale);
+      if (!result) return;
+      const failure = "ok" in result ? result : result.response.ok ? null : result.response;
+      if (failure) {
+        panel.alert(failureView(failure, (again) => void save(again)));
+        return;
+      }
+      const { meta, response } = result as { meta: CaptureMeta; response: Extract<CaptureResponse, { ok: true }> };
+      if (postId) drafts.delete(postId);
+      panel.alert();
+      panel.content(summary({ ...opened, text: meta.post_text }), recorded(taxonomy, meta), stamp(response));
+      panel.actions(closeAction());
+      panel.focus(".foot .primary");
+    };
+    const button = formActions("Kanıtı kaydet", () => void save());
+    if (!restored) panel.focus(author ? "#nit-restid" : "#nit-category");
   };
 
-  void loadTaxonomy(p, (taxonomy) => render(taxonomy));
+  void load();
 }
 
-export function openEdgeOverlay(extraction: Extraction): void {
-  const p = getPanel();
-  p.open("Etkileşim kaydet", "Bu gönderideki etkileşimi iki hesap arasında bir kenar olarak kaydedin.");
+// --- edge ------------------------------------------------------------------------
+
+export function openEdgeOverlay(extraction: Extraction, hooks: PostHooks): void {
+  const opened = panel.open(
+    "Etkileşim kaydet", "Bu gönderideki etkileşimi iki hesap arasında bir kenar olarak kaydedin.", hooks.opener,
+  );
+  if (!opened) return;
   const author = extraction.permalink?.handle ?? extraction.visibleHandle;
   if (!extraction.permalink || !author) {
-    p.content(h("div", { class: "notice warn" }, "Gönderinin bağlantısı okunamadı; gönderiyi açıp tekrar deneyin."));
-    p.actions(h("button", { class: "ghost", type: "button", onclick: () => p.close() }, "Kapat"));
+    panel.content(h("p", { class: "notice plain", role: "alert" }, "Gönderinin bağlantısı okunamadı; gönderiyi açıp tekrar deneyin."));
+    panel.actions(closeAction());
+    panel.focus(".foot .primary");
     return;
   }
-  const candidates: EdgeCandidate[] = [...extraction.edges];
-  const manualTarget = h("input", { id: "nit-mention", placeholder: "kullanici_adi", autocomplete: "off", spellcheck: "false" });
-  let chosen = 0;
-  const sourceId = h("input", { id: "nit-src", inputmode: "numeric", autocomplete: "off", placeholder: "rest_id" });
-  const targetId = h("input", { id: "nit-tgt", inputmode: "numeric", autocomplete: "off", placeholder: "rest_id (biliniyorsa)" });
-  const note = h("textarea", { id: "nit-edge-note", rows: "2", placeholder: "İsteğe bağlı not" });
 
-  const render = (problems: string[] = [], failure: Failure | null = null) => {
-    const list = h(
+  const manual: EdgeCandidate = {
+    edgeType: "mention",
+    source: { handle: author, restId: extraction.restId?.value ?? null },
+    target: { handle: "", restId: null },
+    method: "manual",
+  };
+  const candidates = [...extraction.edges, manual];
+  let chosen = candidates[0]!;
+  // Typed ids stay with the account they were typed for.
+  const sourceIds = new Map<string, TypedId>();
+  const targetIds = new Map<EdgeCandidate, TypedId>();
+  const slot = <K>(map: Map<K, TypedId>, key: K): TypedId => {
+    if (!map.has(key)) map.set(key, { ...NO_ID });
+    return map.get(key)!;
+  };
+  const requestIds = new RequestIds();
+
+  const target = h("input", {
+    id: "nit-mention", placeholder: "kullanici_adi", autocomplete: "off", spellcheck: "false", maxlength: "16",
+    "aria-label": "Anılan hesabın kullanıcı adı",
+  });
+  const note = h("textarea", { id: "nit-edge-note", rows: "2", maxlength: "5000", placeholder: "Bağlam, dikkat çeken ayrıntı" });
+  const ids = h("div", { class: "ids" });
+  let fields: Partial<Record<Field, HTMLElement>> = { target };
+
+  const showIds = () => {
+    const needed: Node[] = [];
+    fields = { target };
+    if (!chosen.source.restId) {
+      const source = idField(
+        "nit-src", [`@${chosen.source.handle} kimliği (zorunlu)`], chosen.source.handle, slot(sourceIds, chosen.source.handle),
+      );
+      fields.source = source.input;
+      needed.push(source.node);
+    }
+    if (!chosen.target.restId) {
+      const handle = chosen === manual ? null : chosen.target.handle;
+      const field = idField(
+        "nit-tgt",
+        [handle ? `@${handle} kimliği ` : "Hedef kimliği ", h("span", { class: "muted" }, "(yoksa kullanıcı adıyla saklanır)")],
+        handle,
+        slot(targetIds, chosen),
+      );
+      fields.target_id = field.input;
+      needed.push(field.node);
+    }
+    ids.replaceChildren(...needed);
+  };
+
+  const radios = candidates.map((candidate, index) => {
+    const id = candidate === manual ? "nit-e-manual" : `nit-e-${index}`;
+    const radio = h("input", { type: "radio", name: "nit-edge", id });
+    radio.checked = candidate === chosen;
+    radio.addEventListener("change", () => {
+      chosen = candidate;
+      showIds();
+    });
+    return radio;
+  });
+  const manualRadio = radios.at(-1)!;
+  target.addEventListener("input", () => {
+    manual.target.handle = target.value.trim().replace(/^@/, "");
+    if (chosen === manual) return;
+    manualRadio.checked = true;
+    chosen = manual;
+    showIds();
+  });
+
+  const save = async (confirmed = false): Promise<void> => {
+    if (panel.busy) return;
+    const built = buildEdgeBody(extraction, {
+      candidate: chosen,
+      sourceId: slot(sourceIds, chosen.source.handle),
+      targetId: slot(targetIds, chosen),
+      note: note.value,
+    });
+    panel.alert(!built.ok && problemList(built.problems));
+    markFields(fields, built.ok ? [] : built.problems);
+    if (!built.ok) return;
+    const edge = { ...built.value, confirm_identity: confirmed, request_id: requestIds.for(built.value) };
+    const response = await whileBusy(button, () => send<Extract<EdgeResponse, { ok: true }>>({ type: "EDGE_REQUEST", edge }));
+    if (!response.ok) {
+      panel.alert(failureView(response, (again) => void save(again)));
+      return;
+    }
+    panel.content(
+      summary(extraction),
+      h(
+        "div",
+        { class: "stamp", role: "status" },
+        h("p", { class: "stamp-title" }, "Kenar kaydedildi"),
+        h("p", { class: "mono" }, `kenar #${response.edge_id}`),
+        h("p", {}, `${EDGE_LABEL[edge.edge_type]}: `, h("span", { class: "mono" }, `@${edge.source.handle} → @${edge.target.handle}`)),
+        h("p", { class: "muted" }, response.target_resolved ? "Hedef hesap kimliğiyle bağlandı." : "Hedef kimliği bilinmiyor; kullanıcı adıyla saklandı."),
+      ),
+    );
+    panel.actions(closeAction());
+    panel.focus(".foot .primary");
+  };
+
+  showIds();
+  panel.content(
+    summary(extraction),
+    h(
       "fieldset",
       { class: "edgebox" },
-      h("legend", {}, candidates.length ? "Algılanan etkileşim" : "Etkileşim algılanmadı"),
-      ...candidates.map((candidate, index) => {
-        const radio = h("input", { type: "radio", name: "nit-edge", id: `nit-e-${index}` });
-        radio.checked = index === chosen;
-        radio.addEventListener("change", () => { chosen = index; render(); });
-        return h(
+      h("legend", {}, extraction.edges.length ? "Algılanan etkileşim" : "Etkileşim algılanmadı"),
+      ...extraction.edges.map((candidate, index) =>
+        h(
           "label",
           { class: "radio", for: `nit-e-${index}` },
-          radio,
+          radios[index],
           h("span", {}, `${EDGE_LABEL[candidate.edgeType]}: `,
             h("span", { class: "mono" }, `@${candidate.source.handle}`), " → ",
             h("span", { class: "mono" }, `@${candidate.target.handle}`)),
-        );
-      }),
-      (() => {
-        const radio = h("input", { type: "radio", name: "nit-edge", id: "nit-e-manual" });
-        radio.checked = chosen === candidates.length;
-        radio.addEventListener("change", () => { chosen = candidates.length; render(); });
-        return h("label", { class: "radio", for: "nit-e-manual" }, radio, h("span", {}, "Anma (elle): ", h("span", { class: "mono" }, `@${author} → @`), manualTarget));
-      })(),
-    );
-    // Read at click time: the manual mention's handle is typed after render.
-    const current = (): EdgeCandidate | undefined =>
-      chosen < candidates.length
-        ? candidates[chosen]
-        : {
-            edgeType: "mention",
-            source: { handle: author, restId: extraction.restId?.value ?? null },
-            target: { handle: manualTarget.value.trim().replace(/^@/, ""), restId: null },
-            method: "manual",
-          };
-    const candidate = current();
-    const needSource = candidate && !candidate.source.restId;
-    const needTarget = candidate && !candidate.target.restId;
-    const save = h("button", { class: "primary", type: "button" }, "Kenarı kaydet");
-    save.addEventListener("click", async () => {
-      const candidate = current();
-      if (!candidate || !/^[A-Za-z0-9_]{1,15}$/.test(candidate.target.handle)) {
-        render(["Hedef hesabın kullanıcı adını girin."]);
-        return;
-      }
-      const built = buildEdgeBody(extraction, { candidate, sourceRestId: sourceId.value, targetRestId: targetId.value, note: note.value });
-      if (!built.ok) {
-        render(built.problems);
-        return;
-      }
-      save.disabled = true;
-      save.textContent = "Kaydediliyor…";
-      let response: EdgeResponse;
-      try {
-        response = await send<EdgeResponse>({ type: "EDGE_REQUEST", edge: built.value });
-      } catch (error) {
-        response = { ok: false, kind: "server_error", error: String(error) };
-      }
-      if (response.ok) {
-        p.content(h("div", { class: "stamp", role: "status" },
-          h("p", { class: "stamp-title" }, "Kenar kaydedildi"),
-          h("p", { class: "mono" }, `kenar #${response.edge_id}`),
-          h("p", { class: "muted" }, response.target_resolved ? "Hedef hesap kimliğiyle bağlandı." : "Hedef kimliği bilinmiyor; kullanıcı adıyla saklandı.")));
-        p.actions(h("button", { class: "primary", type: "button", "data-autofocus": true, onclick: () => p.close() }, "Kapat"));
-        p.focusFirst();
-        return;
-      }
-      render([], response);
-    });
-    p.content(
-      failure ? failureView(failure, () => save.click()) : null,
-      problems.length ? h("ul", { class: "notice warn", role: "alert" }, ...problems.map((x) => h("li", {}, x))) : null,
-      list,
-      needSource ? h("div", { class: "field" }, h("label", { for: "nit-src" }, `@${candidate!.source.handle} kimliği (zorunlu)`), sourceId) : null,
-      needTarget ? h("div", { class: "field" }, h("label", { for: "nit-tgt" }, "Hedef kimliği ", h("span", { class: "muted" }, "(yoksa kullanıcı adıyla saklanır)")), targetId) : null,
-      h("div", { class: "field" }, h("label", { for: "nit-edge-note" }, "Not"), note),
-    );
-    p.actions(
-      h("button", { class: "ghost", type: "button", onclick: () => p.close() }, "Vazgeç"),
-      save,
-    );
-  };
-  render();
+        ),
+      ),
+      h(
+        "div",
+        { class: "radio" },
+        manualRadio,
+        h("label", { for: "nit-e-manual" }, "Anma (elle): ", h("span", { class: "mono" }, `@${author} → @`)),
+        target,
+      ),
+    ),
+    ids,
+    h("div", { class: "field" }, h("label", { for: "nit-edge-note" }, "Not ", h("span", { class: "muted" }, "(isteğe bağlı)")), note),
+  );
+  const button = formActions("Kenarı kaydet", () => void save());
+  panel.focus('input[type="radio"]:checked');
 }
-
-export function healthCheck(): Promise<HealthResponse> {
-  return send<HealthResponse>({ type: "HEALTH_CHECK" });
-}
-

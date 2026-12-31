@@ -19,7 +19,7 @@
  * in index.ts only decorates.
  */
 
-export const EXTRACTOR_VERSION = "1.0.0";
+export const EXTRACTOR_VERSION = "1.1.0";
 
 export type Extracted<T> = { value: T; method: string } | null;
 
@@ -27,6 +27,7 @@ const SEL = {
   article: 'article[data-testid="tweet"]',
   userName: '[data-testid="User-Name"]',
   tweetText: '[data-testid="tweetText"]',
+  showMore: '[data-testid="tweet-text-show-more-link"]',
   socialContext: '[data-testid="socialContext"]',
   followAnchor: '[data-testid$="follow"]',
   hoverCard: '[data-testid="HoverCard"]',
@@ -37,6 +38,10 @@ const FOLLOW_RE = /^(\d{1,25})-(?:un)?follow$/;
 const HANDLE_RE = /@([A-Za-z0-9_]{1,15})/;
 const STATUS_PATH_RE = /^\/([A-Za-z0-9_]{1,15})\/status\/(\d{1,25})/;
 const PROFILE_PATH_RE = /^\/([A-Za-z0-9_]{1,15})\/?$/;
+
+// The owner's follow button and follower count stay in the header on these tabs.
+const PROFILE_PAGE_RE =
+  /^\/([A-Za-z0-9_]{1,15})(?:\/(?:with_replies|highlights|articles|media|superfollows))?\/?$/;
 
 const lower = (s: string | null | undefined) => (s ?? "").toLowerCase();
 
@@ -128,11 +133,26 @@ export function extractVisibleHandle(article: Element): Extracted<string> {
   });
 }
 
+/** Text as displayed. X draws emoji as `<img alt="😀">`, which textContent drops. */
+function readText(node: Node): string {
+  if (node.nodeType === 3) return node.nodeValue ?? "";
+  const tag = node.nodeName.toUpperCase();
+  if (tag === "IMG") return (node as Element).getAttribute("alt") ?? "";
+  if (tag === "BR") return "\n";
+  return Array.from(node.childNodes, readText).join("");
+}
+
+/**
+ * The post's text. A long post is cut on the page behind "Show more"; the method
+ * then says so, because the stored text is not the whole post.
+ */
 export function extractText(article: Element): Extracted<string> {
   return safe(() => {
     const text = Array.from(article.querySelectorAll(SEL.tweetText)).find((el) => outside(article, el));
-    const value = text?.textContent?.trim();
-    return value ? { value, method: "tweet-text" } : null;
+    const value = text ? readText(text).trim() : "";
+    if (!value) return null;
+    const cut = Array.from(article.querySelectorAll(SEL.showMore)).some((el) => outside(article, el));
+    return { value, method: cut ? "tweet-text-truncated" : "tweet-text" };
   });
 }
 
@@ -153,10 +173,13 @@ function anchorsIn(root: ParentNode, skip?: (el: Element) => boolean): Anchor[] 
   return out;
 }
 
-/** The self-check: an id is accepted only if its own @handle is the author's. */
+/**
+ * The self-check: an id is accepted only if its own @handle is the author's.
+ * Two different ids under one handle prove nothing, so neither is taken.
+ */
 function verified(anchors: Anchor[], author: string): string | null {
-  const hit = anchors.find((a) => a.handle !== null && lower(a.handle) === lower(author));
-  return hit ? hit.id : null;
+  const ids = new Set(anchors.filter((a) => lower(a.handle) === lower(author)).map((a) => a.id));
+  return ids.size === 1 ? [...ids][0]! : null;
 }
 
 export function extractRestId(article: Element, author: string, doc: Document = document): Extracted<string> {
@@ -165,7 +188,7 @@ export function extractRestId(article: Element, author: string, doc: Document = 
     if (inline) return { value: inline, method: "dom-anchor" };
 
     const path = doc.location?.pathname ?? "";
-    const profile = path.match(PROFILE_PATH_RE)?.[1];
+    const profile = path.match(PROFILE_PAGE_RE)?.[1];
     if (profile && lower(profile) === lower(author)) {
       const header = verified(anchorsIn(doc, (el) => el.closest(SEL.article) !== null), author);
       if (header) return { value: header, method: "profile-header" };
@@ -188,7 +211,7 @@ export function extractRestId(article: Element, author: string, doc: Document = 
 export function extractFollowerCount(author: string, doc: Document = document): Extracted<number> {
   return safe(() => {
     const path = doc.location?.pathname ?? "";
-    const profile = path.match(PROFILE_PATH_RE)?.[1];
+    const profile = path.match(PROFILE_PAGE_RE)?.[1];
     if (!profile || lower(profile) !== lower(author)) return null;
     const links = Array.from(doc.querySelectorAll<HTMLAnchorElement>('a[href$="/followers"], a[href$="/verified_followers"]'));
     for (const link of links) {
@@ -201,11 +224,17 @@ export function extractFollowerCount(author: string, doc: Document = document): 
   });
 }
 
+/** Magnitude words X puts after a shortened count: "12 B", "1,2 Mn", "3 bin". */
+const MAGNITUDE_RE = /^(?:\p{L}{1,3}\.?|milyon|milyar|million|billion|thousand)$/iu;
+
 export function parseExactCount(text: string): number | null {
-  const token = text.trim().split(/\s+/)[0] ?? "";
-  if (!/^\d{1,3}(?:[.,  ]\d{3})*$|^\d+$/.test(token)) return null;
-  const digits = token.replace(/\D/g, "");
-  const value = Number(digits);
+  // \s covers the no-break spaces some locales group digits with.
+  const match = text.trim().match(/^(\d{1,3}([.,\s])\d{3}(?:\2\d{3})*|\d+)(?:\s+(\D.*))?$/u);
+  if (!match?.[1]) return null;
+  // "12 B Takipçi" is about twelve thousand; reading 12 would invent a number.
+  const next = match[3]?.split(/\s+/)[0];
+  if (next && MAGNITUDE_RE.test(next)) return null;
+  const value = Number(match[1].replace(/\D/g, ""));
   return Number.isSafeInteger(value) ? value : null;
 }
 
@@ -282,20 +311,34 @@ export interface Extraction {
   methods: Record<string, string>;
 }
 
-/** Everything the overlay needs, read once at click time. */
+/**
+ * Left edge of the buttons at the top right of a post (subscribe, Grok, menu), so
+ * our strip can sit beside them instead of on top. Geometry only, no content.
+ */
+export function headerActionsLeft(article: Element): number | null {
+  const box = article.getBoundingClientRect();
+  const lefts = Array.from(article.querySelectorAll('button, [role="button"]'))
+    .map((el) => el.getBoundingClientRect())
+    .filter((r) => r.width > 0 && r.top < box.top + 48 && r.left > box.left + box.width * 0.4)
+    .map((r) => r.left);
+  return lefts.length ? Math.min(...lefts) : null;
+}
+
+/** Everything the overlay needs, read when the user clicks. */
 export function extractPost(article: Element, doc: Document = document): Extraction {
   const permalink = extractPermalink(article)?.value ?? null;
   const visibleHandle = extractVisibleHandle(article)?.value ?? null;
   const author = permalink?.handle ?? visibleHandle;
-  const restId = author ? extractRestId(article, author, doc) : null;
+  // The line on screen and the link disagree: neither may vouch for an id.
+  const mismatch = !!permalink && !!visibleHandle && lower(permalink.handle) !== lower(visibleHandle);
+  const restId = author && !mismatch ? extractRestId(article, author, doc) : null;
   const followerCount = author ? extractFollowerCount(author, doc) : null;
-  const text = extractText(article)?.value ?? null;
+  const text = extractText(article);
   const edges = author ? detectEdges(article, author, restId?.value ?? null) : [];
   const methods: Record<string, string> = { extractor_version: EXTRACTOR_VERSION };
   methods.rest_id_method = restId?.method ?? "none";
   methods.follower_count_method = followerCount?.method ?? "none";
-  if (permalink && visibleHandle && lower(permalink.handle) !== lower(visibleHandle)) {
-    methods.handle_check = `mismatch:${visibleHandle}`;
-  }
-  return { permalink, visibleHandle, restId, followerCount, text, edges, methods };
+  methods.text_method = text?.method ?? "none";
+  if (mismatch) methods.handle_check = `mismatch:${visibleHandle}`;
+  return { permalink, visibleHandle, restId, followerCount, text: text?.value ?? null, edges, methods };
 }

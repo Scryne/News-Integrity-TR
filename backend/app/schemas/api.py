@@ -35,6 +35,11 @@ class AuthorIn(_Strict):
     follower_count: int | None = Field(default=None, ge=0, le=10_000_000_000)
 
 
+# Same value on a retry of the same save: the answer may have been lost after the
+# commit.
+RequestId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f-]{36}$")]
+
+
 class InlineEdgeIn(_Strict):
     target_rest_id: RestId | None = None
     target_handle: Handle
@@ -58,9 +63,7 @@ class CaptureMeta(_Strict):
     extraction: dict[str, str] = Field(default_factory=dict, max_length=20)
     # The researcher confirmed a typed id that contradicts the record (ADR-032).
     confirm_identity: bool = False
-    # Same value on a retry of the same save: the answer may have been lost
-    # after the evidence was committed.
-    request_id: Annotated[str, StringConstraints(pattern=r"^[0-9a-f-]{36}$")] | None = None
+    request_id: RequestId | None = None
 
     @field_validator("posted_at")
     @classmethod
@@ -113,6 +116,7 @@ class EdgeIn(_Strict):
     post_url: str = Field(max_length=500)
     note: str | None = Field(default=None, max_length=5_000)
     confirm_identity: bool = False
+    request_id: RequestId | None = None
 
 
 class ArchiveOnlyIn(_Strict):

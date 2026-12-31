@@ -185,3 +185,17 @@ def test_bulk_archive_by_an_old_handle_is_not_a_rename(client):
     assert client.post("/api/cli/bulk-archive", json=body).status_code == 201
     account = client.get(f"/api/accounts/{AUTHOR_ID}").json()
     assert account["current_handle"] == "YeniAd" and len(account["handle_history"]) == 2
+
+
+def test_edge_retry_is_not_a_second_edge(client):
+    body = {
+        "source": {"rest_id": AUTHOR_ID, "handle": AUTHOR},
+        "target": {"handle": "kaynakhesap"},
+        "edge_type": "reply",
+        "post_url": f"https://x.com/{AUTHOR}/status/1811111111111111111",
+        "request_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    }
+    first, again = (client.post("/api/edges", json=body).json() for _ in range(2))
+    assert first == again
+    with client.app.state.sessions() as session:
+        assert session.scalar(select(func.count()).select_from(Edge)) == 1

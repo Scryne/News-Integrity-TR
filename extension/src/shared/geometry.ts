@@ -15,6 +15,15 @@ export interface CssRect {
   h: number;
 }
 
+/** Where the post is at one moment, measured by the content script. */
+export interface ShotState {
+  rect: CssRect;
+  dpr: number;
+  viewport: { w: number; h: number };
+  /** Part of the post is under something else on the page (sticky bar, card). */
+  covered: boolean;
+}
+
 export interface DeviceRect {
   sx: number;
   sy: number;
@@ -41,4 +50,25 @@ export function cropRect(rect: CssRect, dpr: number, bitmapW: number, bitmapH: n
   // crop_failed path (viewport becomes the primary image). Never blocks.
   if (sw < 2 || sh < 2) return null;
   return { sx: left, sy: top, sw, sh, clamped };
+}
+
+/**
+ * Does the bitmap show the viewport the rect was measured in? Pinch zoom or a
+ * resize in between breaks the CSS → device mapping; a crop would then hold the
+ * wrong part of the page.
+ */
+export function matchesBitmap(state: ShotState, bitmapW: number, bitmapH: number): boolean {
+  return (
+    Math.abs(state.viewport.w * state.dpr - bitmapW) <= 2 && Math.abs(state.viewport.h * state.dpr - bitmapH) <= 2
+  );
+}
+
+/** Nothing moved between two measurements (sub-pixel noise aside). */
+export function sameState(a: ShotState, b: ShotState): boolean {
+  return (
+    a.dpr === b.dpr &&
+    a.viewport.w === b.viewport.w &&
+    a.viewport.h === b.viewport.h &&
+    (["x", "y", "w", "h"] as const).every((k) => Math.abs(a.rect[k] - b.rect[k]) < 0.5)
+  );
 }
