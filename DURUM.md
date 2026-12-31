@@ -3,12 +3,24 @@
 > **Ne bu dosya:** sertifika değil **envanter**. Ölçülen gerçek durum; "doğrulanmadı" yazan satır kusur değil, kayıt.
 > Kapanış standardı: `ScryneOS/🎯 100-Command-Center/Kapanis-Standardi.md`
 
-**Ölçüm tarihi:** 2026-11-25 (yayına hazır turu; önceki: 2026-11-13)
+**Ölçüm tarihi:** 2026-12-31 (denetim turu 7; önceki: 2026-11-25)
 
 **Yayına hazır karnesi (2026-11-25):** Kod ✅ · Ürün ✅ (fikstür x.com'da uçtan uca) · Ön yüz ✅ (vitrin: siniyor) · Belge ✅ ·
 Kapı: ağaç temiz (`.docx` meta verisi temiz), geçmişte `f8eaf91` (11-03 `gh pr merge`) gerçek e-posta kimliği ve eski
 fikstür hesabı `@gundemhaber`; geçmişi yeniden yazma kararı Scryne'da · Dış: canlı x.com'da ilk yakalama (Scryne'ın oturumu),
 Gün 7 saha turu. Bundan sonra bulunan "v2 fikirleri"ne girer.
+
+## 2026-12-31: denetim turu 7
+
+48 bulgu, hepsi kapalı: `docs/denetim-2026-12-30.md`. Yeni kararlar ADR-030…032.
+
+- **Ölçüm:** backend pytest **149** (önce 55), ruff temiz; eklenti tsc + **56** birim (önce 26) + derleme; uçtan uca
+  **35** denetim (önce 15), Edge pencereli ve Chromium başsız, tek komut `npm run e2e`, artık CI'da.
+  `npm audit` 0 (önce 2), `pip-audit` 0.
+- **Değişen davranış:** elle yazılan kimlik kayıtla çelişirse onay ister; elle yapıştırılan arşiv bağlantısı o gönderinin
+  değilse reddedilir; aynı veri klasöründe ikinci backend açılmaz; başka sitelerden gelen istek reddedilir.
+- **Scryne'da:** eklentiyi yeniden derle (`npm run build`), kartında Yenile'ye bas, açık X sekmelerini yenile. Canlı
+  x.com'da ilk yakalama ve Gün 7 saha turu hâlâ yapılmadı.
 
 ## 2026-11-25
 

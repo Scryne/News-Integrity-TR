@@ -224,3 +224,33 @@ The Y axis also raised a boundary question the v1.0 axes never had to answer. X 
 **Decision:** Additive migration 0003 adds two nullable columns. The sidecar goes through the same atomic write + read-back verify as the images, and its disk-verified hash is stored. Both stay NULL for `pending_completion` (no files yet) and `archive_only` (never gets files).
 
 **Consequences:** Manifest verify covers every file the tool writes; the tamper test flips one byte and gets exactly that file back. No existing row is rewritten.
+
+## ADR-030 — The local API checks who is calling
+
+**Status:** Accepted 2026-12-31.
+
+**Context:** ADR-014 treats the loopback bind as the security boundary. A web page open in the same browser is inside that boundary: CORS hides the *answer* of a "simple" cross-site request but does not stop the request, so any site could `POST /api/captures` (multipart) or the body-less `/archive-only`, planting evidence or degrading a pending row for good. A DNS name rebound to 127.0.0.1 could read everything.
+
+**Decision:** An outermost ASGI guard refuses a request whose `Host` is not loopback, whose `Origin` is neither the extension's nor the backend's own, or which the browser marks `Sec-Fetch-Site: cross-site` without an allowed origin (403). Bodies need a length (411) and are refused above the limit before they are read (413). A malformed `NIT_EXTENSION_ID` stops startup instead of silently locking the extension out.
+
+**Consequences:** Requests without an `Origin` (the CLI, curl) still work; there is still no authentication against other programs on the machine. Extends ADR-014 and ADR-021, changes neither.
+
+## ADR-031 — One backend per data folder; interrupted captures are set aside
+
+**Status:** Accepted 2026-12-31.
+
+**Context:** Files are written before the DB commit. A process killed in between left files under the canonical name; the next capture chose the same `MAX(seq)+1`, met the write-once rule and failed, for that account, forever. Two backends on one folder also broke the single-writer assumption.
+
+**Decision:** The backend holds an OS lock on `data/.backend.lock`; a second one refuses to start. Before the first file of a capture is written, a note in `data/inflight/` names its files; it is removed after commit or rollback. At startup, files named by a leftover note that no evidence row records are **moved, not deleted**, to `data/unfinished/<stamp>/` with the note. Write transactions take the SQLite write lock before reading (`BEGIN IMMEDIATE`), so seq is read and used under one lock.
+
+**Consequences:** The write-once rule is untouched: only files that never became evidence are moved, and nothing is lost. `manifest --verify` does not report a capture in progress as untracked.
+
+## ADR-032 — A typed id that contradicts the archive needs confirmation
+
+**Status:** Accepted 2026-12-31.
+
+**Context:** Manual rest_id entry (ADR-026, step 4) is one wrong digit away from another account. If that id was already recorded, the tool wrote a "handle change" for it, which is exactly what code I5 is evidence of; if not, a known handle was opened again as a second account.
+
+**Decision:** When an id was *not* read from the page (method `manual` or none) and the archive knows the id under other handles, or the handle under another id, the API answers 409 `identity_conflict` with the reason, and writes nothing. The same request with `confirm_identity: true` goes through (panel button, CLI `--confirm-identity`). Ids read from the page are never questioned. The panel offers a recorded account's id for reuse; it is filled in only by a click and stored as method `known-account`.
+
+**Consequences:** Real renames observed by hand cost one more click. `handle_history` stays append-only, so preventing the wrong row is the only cure.

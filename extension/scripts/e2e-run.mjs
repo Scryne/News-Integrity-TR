@@ -42,10 +42,10 @@ let server = null;
 function startBackend(phase) {
   server = spawn(python, ["-m", "app.main"], {
     cwd: backendDir,
-    // No archive keys: jobs go to the manual queue and nothing leaves this machine.
+    // No archive worker and no keys (a local .env may hold some): nothing leaves this machine.
     env: {
       ...process.env, PYTHONUTF8: "1", NIT_DATA_DIR: data, NIT_PORT: String(port), NIT_PHASE: phase,
-      NIT_WAYBACK_ACCESS_KEY: "", NIT_WAYBACK_SECRET_KEY: "", NIT_EXTENSION_ID: "",
+      NIT_ARCHIVE_WORKER: "false", NIT_WAYBACK_S3_ACCESSKEY: "", NIT_WAYBACK_S3_SECRET: "", NIT_EXTENSION_ID: "",
     },
     stdio: ["ignore", "ignore", "inherit"],
   });

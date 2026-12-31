@@ -5,7 +5,7 @@ You browse X yourself; on a post you click **Yakala**, tag it with the codebook,
 screenshot, its SHA-256, a write-once sidecar and two archive jobs. Nothing is crawled, nothing leaves your
 machine except the archive submissions you complete yourself.
 
-- Design: `ARCHITECTURE.md` · decisions: `DECISIONS.md` (ADR-001…029) · plan: `PLAN.md` · spikes: `docs/SPIKES.md`
+- Design: `ARCHITECTURE.md` · decisions: `DECISIONS.md` (ADR-001…032) · plan: `PLAN.md` · spikes: `docs/SPIKES.md`
 - Panel design tokens: `DESIGN.md` · codebook: `taxonomy.json` (v1.1, 22 codes)
 
 ## 1. Backend (Python 3.12)
@@ -46,12 +46,16 @@ A different backend port: `NIT_BACKEND=http://127.0.0.1:<port> npm run build` (l
   whether the numeric id (rest_id) was verified, the category list and the codes grouped by axis.
 - **Identity:** the rest_id is read from the follow button and accepted only if its @handle is the author's
   (ADR-026). X does not render it for accounts you follow or on timeline rows; open the author's profile and
-  capture from there (the profile header carries it), or type it in. It is never guessed.
-- **Kanıtı kaydet** (Ctrl+Enter) hides the panel and buttons, scrolls the post into view if needed, takes the
-  screenshot and saves. The stamp shows the evidence name `{account_id}-{seq}` and the hash prefix.
+  capture from there (the profile header carries it), or type it in. If the account is already recorded the
+  panel offers its id. It is never guessed; a typed id that contradicts the archive must be confirmed (ADR-032).
+- **Kanıtı kaydet** (Ctrl+Enter) finds the same post again, scrolls it clear of X's sticky bars, hides the
+  panel and buttons, takes the screenshot and saves. If the row now holds another post, nothing is saved. The stamp shows the evidence name `{account_id}-{seq}` and the hash prefix.
 - A quote or reply detected on the post can be saved as an edge in the same action. **Kenar** records an
   interaction on its own (quote, reply, repost, or a manual mention).
 - Backend down: the panel says so and keeps everything you typed; start the backend and press **Yeniden dene**.
+  A retry after a lost answer returns the record already written, not a second one.
+- An unfinished form is kept per post until you save it or reload the page.
+- After rebuilding the extension press **Reload** on its card and refresh open X tabs.
 
 Files land in `backend/data/evidence/{phase}-{account_id}/`: the crop under the canonical name, the full
 viewport as `-viewport.png`, and the sidecar `.json`. They are never edited; corrections are new captures.
@@ -69,6 +73,8 @@ viewport as `-viewport.png`, and the sidecar `.json`. They are never edited; cor
 .venv/Scripts/python.exe -m app.cli export edges -o edges.csv
 ```
 
+`edges.csv` ids have up to 19 digits: in Excel import those columns as **Text**, or it rounds them.
+
 The URL list is yours: the tool never fetches X. A handle the backend has not seen needs `--rest-id`.
 
 ## 5. Archiving — what is automatic and what is not
@@ -85,18 +91,20 @@ S3 keys) keep the automated path ready for non-X URLs and for the day archive.or
 - `NIT_PHASE=VK1` during the first case-study sprint; switch to `VK2` **once**, at the start of sprint S2,
   and restart. Every evidence and edge row and the evidence folder carry the phase.
 - **Backup:** stop the backend, copy the whole `backend/data/` folder (SQLite + evidence tree together).
+- `data/unfinished/` holds files of captures that were cut off (power loss, killed process). They are not
+  evidence; look, then delete them yourself. `news_integrity.pre-*.db` is the copy taken before an upgrade.
 - **Restore:** stop the backend, put the folder back, start, then run `export manifest --verify`.
 
 ## 7. Tests
 
 ```bash
-cd backend && .venv/Scripts/python.exe -m pytest -q          # 55 tests: write path, queue, CLI, exports
-cd extension && npm run check                                # typecheck + 26 unit tests + build into build-check/ (dist/ untouched)
-# end to end in a real browser (backend on 8781, fixture x.com page, no network);
-# a separate output folder keeps the dist/ you have loaded in the browser intact:
-NIT_BACKEND=http://127.0.0.1:8781 NIT_OUT=e2e-dist npm run build
-node scripts/e2e.mjs --backend http://127.0.0.1:8781 --data <backend data dir> --dist e2e-dist --out e2e-out
+cd backend && .venv/Scripts/python.exe -m pytest -q          # 149 tests; `-m ruff check .` for lint
+cd extension && npm run check                                # typecheck + 56 unit tests + build into build-check/ (dist/ untouched)
+cd extension && npm run e2e                                  # 35 checks in a real Edge/Chrome; add `-- --headless` for Playwright's Chromium
 ```
+
+`npm run e2e` starts its own backend on a free port with a temporary data folder and serves x.com from a
+fixture: it never touches your data, X or an archive service. CI runs all three on every push.
 
 Not yet verified: a capture on live x.com with a logged-in session (the extractor fixtures are synthetic,
 modelled on the S1 spike's markup) and the Day 7 shakedown in `PLAN.md`.

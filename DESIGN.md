@@ -71,7 +71,10 @@ kendi sakin yüzeyini taşır ve X'in açık, loş ya da koyu temasından bağı
   sabit kalır. 480 px altında tam genişlik alt sayfa olur.
 - Sıra: gönderi özeti (yazar, kimlik durumu, zaman, metnin ilk satırları) → kimlik uyarısı (gerekirse elle
   rest_id) → kategori → dört eksen halinde kod çipleri → not → etkileşim kutusu (algılandıysa) → eylemler.
-- Gönderi düğmeleri gönderinin sağ üstünde küçük, yarı saydam bir şerittir; X'in kendi eylemlerini örtmez.
+- Gönderi düğmeleri gönderinin sağ üstünde küçük bir şerittir (opaklık .82, üstüne gelince 1); X'in kendi
+  düğmelerinin (Abone ol, Grok, menü) soluna yerleşir. Uzun adda ya da dar pencerede ad satırının sonunu örtebilir.
+- Sorunlar ve hatalar kaydırılan formda değil, eylem çubuğunun hemen üstündeki sabit alanda görünür; ilk hatalı alan
+  odaklanır. Başlıkta aşama ve kod kitabı sürümü mono yazılır.
 
 ## Elevation & Depth
 
@@ -85,12 +88,14 @@ kendi sakin yüzeyini taşır ve X'in açık, loş ya da koyu temasından bağı
 ## Components
 
 - **Kod çipi:** solda mono kod (`H2`), sağda etiket; seçilince `accent-soft` zemin + `accent` kenar ve işaret.
-  Tanım ve uluslararası karşılık `title` ile görünür.
+  Tanım ve uluslararası karşılık üstüne gelince `title` ile, kod seçilince çipin altında görünür; ekran okuyucuya
+  `aria-describedby` ile bağlıdır. Grubun başında seçili kod sayısı durur.
 - **Kimlik rozeti:** `dom-anchor`/`profile-header` ise yeşil nokta + mono rest_id; yoksa sarı uyarı ve elle
   giriş alanı ("Profil sayfasındaki takip düğmesinden ya da elle"). Kimlik tahmin edilmez.
-- **Kaydet düğmesi:** `accent` zemin, `accent-ink` metin; kayıtta "Kaydediliyor…" ve devre dışı (çift gönderim yok).
+- **Kaydet düğmesi:** `accent` zemin, `accent-ink` metin; kayıtta "Kaydediliyor…" ve `aria-disabled` (çift gönderim yok, odak kaybolmaz).
 - **Durumlar:** yükleniyor (iskelet), backend kapalı (ne olduğu, neden, nasıl başlatılır + Yeniden dene),
-  reddedildi (backend'in gerekçesi), kaydedildi.
+  reddedildi (backend'in gerekçesi), kimlik çelişiyor (onay düğmesi), gönderi sayfada değil, eklenti yenilendi, kaydedildi.
+- **Taslak:** yarım form gönderi başına saklanır; geri geldiğinde söylenir ve "Temizle" sunulur.
 
 ## Do's and Don'ts
 

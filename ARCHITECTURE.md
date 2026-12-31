@@ -80,8 +80,10 @@ sequenceDiagram
     CS->>CS: x-dom.ts extracts post_url, post_id, text,<br/>posted_at, handle, rest_id, follower_count,<br/>edge candidates, boundingClientRect
     CS->>OV: open overlay (pre-filled)
     U->>OV: taxonomy codes, category, note → Save
-    OV->>SW: CAPTURE_REQUEST {meta, rect, dpr}
-    SW->>SW: captureVisibleTab → crop (best-effort)
+    OV->>CS: find the same post again (by post_id), re-read it,<br/>scroll it clear of sticky bars, hide our UI
+    OV->>SW: CAPTURE_REQUEST {meta}
+    SW->>CS: SHOT_PROBE before and after the shot
+    SW->>SW: captureVisibleTab → crop (only if nothing moved)
     SW->>API: POST /api/captures (multipart)
     API->>API: upsert account (creation seeds initial<br/>handle_history row), append newly observed handle<br/>if changed, assign seq, stamp phase + taxonomy_version,<br/>atomic file writes, SHA-256 both images,<br/>write sidecar, insert evidence + codes (+ inline edge)
     API->>Q: enqueue wayback + archive.today jobs (same transaction)
@@ -146,6 +148,8 @@ Adapters (exact response handling finalized by spike S2, see `PLAN.md`):
 ```
 data/
 ├── news_integrity.db
+├── news_integrity.pre-<revision>-<stamp>.db  # copy taken before a schema upgrade
+├── inflight/ · unfinished/                   # captures being written · interrupted ones, set aside (ADR-031)
 └── evidence/
     └── {phase}-{account_id}/                    # phase = NIT_PHASE (VK1|VK2), e.g. VK2-1234567890123456789/
         ├── {account_id}-0001.png               # PRIMARY: crop (or viewport if crop_failed)
@@ -333,13 +337,13 @@ stateDiagram-v2
 
 ## 6. API contract
 
-FastAPI, **bound to 127.0.0.1 only**, default port **8765**. No auth (localhost, single user — the binding is the security boundary). CORS: locked to the installed extension's own origin — `allow_origins = ["chrome-extension://{NIT_EXTENSION_ID}"]`. When `NIT_EXTENSION_ID` is unset (first run, before the unpacked extension has an ID), the backend falls back to `allow_origin_regex = ^chrome-extension://.*$` and logs a prominent startup warning telling the user to pin the ID (README setup step). Errors use FastAPI's standard `{"detail": ...}` shape with appropriate 4xx/5xx codes.
+FastAPI, **bound to 127.0.0.1 only**, default port **8765**. No auth (localhost, single user); Host and Origin are checked so that other web pages cannot call it (ADR-030). CORS: locked to the installed extension's own origin — `allow_origins = ["chrome-extension://{NIT_EXTENSION_ID}"]`. When `NIT_EXTENSION_ID` is unset (first run, before the unpacked extension has an ID), the backend falls back to `allow_origin_regex = ^chrome-extension://.*$` and logs a prominent startup warning telling the user to pin the ID (README setup step). Errors use FastAPI's standard `{"detail": ...}` shape with appropriate 4xx/5xx codes.
 
 | Method & path | Body / params | Returns | Notes |
 |---|---|---|---|
-| `GET /healthz` | — | `{status, version, data_dir}` | Extension pings this to distinguish "backend down" from other failures |
+| `GET /healthz` | — | `{status, version, data_dir, phase, taxonomy_version}` | Extension pings this to distinguish "backend down" from other failures |
 | `GET /api/taxonomy` | — | `{version, groups: {H, E, I}, categories: [{key, label}], codes: [{code, group_prefix, label, description, international_equivalent}]}` | Feeds the overlay checkboxes + category select; `version` is the stamp source for `evidence.taxonomy_version` |
-| `POST /api/captures` | multipart: `meta` (JSON), `viewport` (PNG), `crop` (PNG, optional) | `201 {evidence_id, seq, screenshot_sha256, viewport_sha256, merged}` | The main write path; see below |
+| `POST /api/captures` | multipart: `meta` (JSON), `viewport` (PNG), `crop` (PNG, optional) | `201 {evidence_id, seq, screenshot_sha256, viewport_sha256, merged, clock_suspect, replayed}` | The main write path; see below. `409 identity_conflict` (ADR-032), `503` DB busy, `507` disk full |
 | `POST /api/edges` | `{source: {rest_id, handle}, target: {rest_id?, handle}, edge_type, post_url, note?}` | `201 {edge_id, target_resolved}` | Creates source (and target if rest_id present) accounts as needed |
 | `GET /api/accounts` | `?handle=` optional filter | list | Lookup, incl. match against handle_history |
 | `GET /api/accounts/{account_id}` | — | account + handle_history | |
@@ -365,7 +369,9 @@ FastAPI, **bound to 127.0.0.1 only**, default port **8765**. No auth (localhost,
 }
 ```
 
-Server-side sequence (single transaction around the DB work):
+Optional: `request_id` (a retry with the same id returns the first answer instead of a second capture; also on `POST /api/edges`) and `confirm_identity` (ADR-032).
+
+Server-side sequence (single transaction around the DB work, holding the write lock from the start; ADR-031):
 1. Upsert account by `rest_id`; on first creation, insert the initial handle into `handle_history` as well; if an observed handle ≠ `current_handle`, append the newly observed handle to `handle_history` and update `current_handle`.
 2. **Merge check:** if a `pending_completion` evidence row exists with the same `post_id` → upgrade that row in place (keep `id`, `seq`, `phase`, `capture_source='cli'`, existing `archive_jobs`); else assign `seq = MAX(seq)+1` for the account and insert with `phase` from config.
 3. Write files atomically, compute + re-verify SHA-256, write sidecar.
@@ -382,9 +388,14 @@ Manifest format:
     {"path": "evidence/VK2-…/…-0001.png", "sha256": "…", "evidence_id": 42,
      "role": "primary", "status": "complete", "phase": "VK2", "verify": "ok"}
   ],
-  "mismatches": []
+  "mismatches": [],
+  "untracked": [],
+  "record_mismatches": [],
+  "all_ok": true
 }
 ```
+
+`verify` is `ok`, `mismatch`, `missing`, `unreadable` or `unrecorded` (a complete row without a path or hash). `record_mismatches` lists rows whose metadata no longer equals the sealed sidecar.
 
 ---
 
@@ -396,12 +407,15 @@ Message protocol (`chrome.runtime.sendMessage`, request/response):
 
 | Type | Direction | Payload | Response |
 |---|---|---|---|
-| `CAPTURE_REQUEST` | overlay → SW | `{meta, rect: {x,y,w,h}, dpr}` | `{ok, evidence_id?, seq?, merged?, error?}` |
+| `CAPTURE_REQUEST` | overlay → SW | `{meta}` | `{ok, evidence_id?, seq?, merged?, coverage?, clock_suspect?, replayed?, kind?, error?}` |
 | `EDGE_REQUEST` | overlay → SW | edge body (as in `POST /api/edges`) | `{ok, edge_id?, target_resolved?, error?}` |
-| `TAXONOMY_GET` | content → SW | — | `{ok, taxonomy?}` — full `{version, groups, categories, codes}` payload (SW proxies `GET /api/taxonomy`, caches per session) |
-| `HEALTH_CHECK` | content → SW | — | `{ok, backendUp}` |
+| `TAXONOMY_GET` | content → SW | — | `{ok, taxonomy?}` — full `{version, groups, categories, codes}` payload (SW proxies `GET /api/taxonomy`, never cached: the panel must show the codebook the backend stamps) |
+| `HEALTH_CHECK` | content → SW | — | `{ok, backendUp, phase, taxonomyVersion}`; asked again right before saving |
+| `ACCOUNT_LOOKUP` | content → SW | `{handle}` | `{ok, ids}` — recorded accounts with this handle (ADR-032) |
+| `SHOT_PROBE` | SW → content | — | rect, dpr, viewport, covered; `null` when the post is gone |
+| `SHOT_DONE` | SW → content | — | the panel may come back while the upload runs |
 
-Screenshot pipeline in the SW: `chrome.tabs.captureVisibleTab(format: "png")` → `createImageBitmap` → `OffscreenCanvas` crop using `rect × dpr` (rect is viewport-relative, exactly what `getBoundingClientRect()` returns) → two PNG blobs → one multipart `POST /api/captures`. Any crop-stage exception downgrades to viewport-only + `crop_failed: true` rather than failing the capture.
+Screenshot pipeline in the SW: `chrome.tabs.captureVisibleTab(format: "png")` → `createImageBitmap` → `OffscreenCanvas` crop using `rect × dpr` (rect is viewport-relative, exactly what `getBoundingClientRect()` returns) → two PNG blobs → one multipart `POST /api/captures`. The requesting tab must be on x.com and in front both before and after the shot. The post is measured on both sides of the shot; if it moved, the shot is retried (3 attempts), and a page that never stands still, or a bitmap that does not match the measured viewport (pinch zoom), gives no crop. What the crop holds is recorded in the sidecar as `extraction.crop_coverage` (`full`, `clipped`, `covered`, `none`). Any crop-stage exception downgrades to viewport-only + `crop_failed: true` rather than failing the capture.
 
 Manifest (conceptual):
 
