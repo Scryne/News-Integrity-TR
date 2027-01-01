@@ -105,7 +105,7 @@ button { user-select: none; -webkit-user-select: none; }
 .identity { display: flex; flex-wrap: wrap; align-items: center; gap: 0 7px; }
 .identity .mono { font-size: 12.5px; }
 .identity.missing { flex: 1 1 100%; gap: 8px 20px; padding: 9px 12px; border-radius: 10px; background: var(--note); color: var(--note-ink); }
-.identity.missing > p { flex: 1 1 0; max-width: 62ch; }
+.identity.missing > p { flex: 1 1 320px; max-width: 62ch; } .identity.missing > .id { flex: 1 1 360px; }
 .id { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; }
 .id label { flex: 1 1 100%; }
 .id input { width: 218px; }

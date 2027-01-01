@@ -254,3 +254,13 @@ The Y axis also raised a boundary question the v1.0 axes never had to answer. X 
 **Decision:** When an id was *not* read from the page (method `manual` or none) and the archive knows the id under other handles, or the handle under another id, the API answers 409 `identity_conflict` with the reason, and writes nothing. The same request with `confirm_identity: true` goes through (panel button, CLI `--confirm-identity`). Ids read from the page are never questioned. The panel offers a recorded account's id for reuse; it is filled in only by a click and stored as method `known-account`.
 
 **Consequences:** Real renames observed by hand cost one more click. `handle_history` stays append-only, so preventing the wrong row is the only cure.
+
+## ADR-033 — The panel is a keyboard; while it is open X hears no key
+
+**Status:** Accepted 2027-01-01.
+
+**Context:** Coding is repeated many times an hour, and the old side panel was a long list to scroll and click. X listens for one-letter shortcuts on the document, so letters typed for us would like or repost for the researcher.
+
+**Decision:** Codes and categories are keys, mapped by physical position (`event.code`) in the order of `taxonomy.json`; the printed letter comes from `navigator.keyboard.getLayoutMap`, else from the key's own name. Held keys, modifiers, AltGr and composition never press a code. A code without a free key stays clickable and in the tab order. While the panel is open, every key event is stopped in the capture phase, except in a text field of the page. The theme is read from the page's background. Post buttons take free space only, and leave the layout during a capture.
+
+**Consequences:** `npm run e2e` compares both stored images with the bare page, pixel by pixel. The panel says an id was "read", with its source; "verified" is kept for hash checks (ADR-026). API, message contract and exports are unchanged.

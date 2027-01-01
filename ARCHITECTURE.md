@@ -429,7 +429,7 @@ Manifest (conceptual):
 }
 ```
 
-Overlay: a container element appended to `document.body` with an **open Shadow DOM** (open for debuggability; isolation comes from the shadow boundary either way). All overlay CSS lives inside the shadow root; X's styles cannot leak in, ours cannot leak out.
+Overlay: a container element appended to `document.body` with an **open Shadow DOM** (open for debuggability; isolation comes from the shadow boundary either way). All overlay CSS lives inside the shadow root; X's styles cannot leak in, ours cannot leak out. Look and behaviour: [`DESIGN.md`](DESIGN.md); keys: ADR-033.
 
 `x-dom.ts` contract (see the `x-dom-extraction` skill): every selector and the React-fiber walk live only in this module; every extractor returns `{value, method} | null` and **fails soft** — a capture with a missing follower count is still a capture (field NULL, method recorded in the sidecar's `extraction` block).
 

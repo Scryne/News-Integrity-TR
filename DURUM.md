@@ -10,6 +10,15 @@ Kapı: ağaç temiz (`.docx` meta verisi temiz), geçmişte `f8eaf91` (11-03 `gh
 fikstür hesabı `@gundemhaber`; geçmişi yeniden yazma kararı Scryne'da · Dış: canlı x.com'da ilk yakalama (Scryne'ın oturumu),
 Gün 7 saha turu. Bundan sonra bulunan "v2 fikirleri"ne girer.
 
+## 2027-01-01: yeni arayüz (`arayuz-kapi-b` dalı, birleştirilmedi)
+
+Panel alttan açılan bir kodlama klavyesi oldu: `DESIGN.md`, ADR-033. 128 işlevin yeni yeri ve nasıl sınandığı:
+`docs/arayuz-islev-envanteri.md`. Backend, API ve dışa aktarma biçimleri değişmedi.
+
+- **Ölçüm:** eklenti tsc + **72** birim + derleme; uçtan uca **82** denetim (önce 35), X'inki gibi sıkı CSP altında;
+  saklanan iki görüntü çıplak sayfayla piksel piksel aynı (dört yerleşim, üç tema).
+- **Yapılmadı:** canlı x.com'da deneme, gerçek telefonda deneme, README kareleri.
+
 ## 2026-12-31: denetim turu 7
 
 48 bulgu, hepsi kapalı: `docs/denetim-2026-12-30.md`. Yeni kararlar ADR-030…032.

@@ -6,7 +6,7 @@ screenshot, its SHA-256, a write-once sidecar and two archive jobs. Nothing is c
 machine except the archive submissions you complete yourself.
 
 - Design: `ARCHITECTURE.md` · decisions: `DECISIONS.md` (ADR-001…032) · plan: `PLAN.md` · spikes: `docs/SPIKES.md`
-- Panel design tokens: `DESIGN.md` · codebook: `taxonomy.json` (v1.1, 22 codes)
+- Interface design and tokens: [`DESIGN.md`](DESIGN.md) · codebook: `taxonomy.json` (v1.1, 22 codes)
 
 ## 1. Backend (Python 3.12)
 
@@ -42,19 +42,22 @@ A different backend port: `NIT_BACKEND=http://127.0.0.1:<port> npm run build` (l
 
 ## 3. Capturing
 
-- Every post gets **Yakala** and **Kenar** buttons (top right). Click **Yakala**: the panel shows the author,
-  whether the numeric id (rest_id) was verified, the category list and the codes grouped by axis.
+- Every post gets **Yakala** and **Kenar** buttons in the free space under the author's picture. Click **Yakala**:
+  a keyboard opens at the bottom. Each code is a key, one row per axis; the categories are on the last row. The
+  panel also says whether the numeric id (rest_id) was read and from where.
+- Press the letter on a key, or click it, or use Tab and space. Press again to take the code back. The letters
+  follow your keyboard layout. While the panel is open no key reaches X; in the note, letters are text.
 - **Identity:** the rest_id is read from the follow button and accepted only if its @handle is the author's
   (ADR-026). X does not render it for accounts you follow or on timeline rows; open the author's profile and
   capture from there (the profile header carries it), or type it in. If the account is already recorded the
   panel offers its id. It is never guessed; a typed id that contradicts the archive must be confirmed (ADR-032).
 - **Kanıtı kaydet** (Ctrl+Enter) finds the same post again, scrolls it clear of X's sticky bars, hides the
-  panel and buttons, takes the screenshot and saves. If the row now holds another post, nothing is saved. The stamp shows the evidence name `{account_id}-{seq}` and the hash prefix.
+  panel and buttons, takes the screenshot and saves. If the row now holds another post, nothing is saved. The printed label shows the evidence name `{account_id}-{seq}` and the full hash.
 - A quote or reply detected on the post can be saved as an edge in the same action. **Kenar** records an
   interaction on its own (quote, reply, repost, or a manual mention).
 - Backend down: the panel says so and keeps everything you typed; start the backend and press **Yeniden dene**.
   A retry after a lost answer returns the record already written, not a second one.
-- An unfinished form is kept per post until you save it or reload the page.
+- An unfinished form (capture or edge) is kept per post until you save it or reload the page.
 - After rebuilding the extension press **Reload** on its card and refresh open X tabs.
 
 Files land in `backend/data/evidence/{phase}-{account_id}/`: the crop under the canonical name, the full
@@ -99,12 +102,12 @@ S3 keys) keep the automated path ready for non-X URLs and for the day archive.or
 
 ```bash
 cd backend && .venv/Scripts/python.exe -m pytest -q          # 149 tests; `-m ruff check .` for lint
-cd extension && npm run check                                # typecheck + 56 unit tests + build into build-check/ (dist/ untouched)
-cd extension && npm run e2e                                  # 35 checks in a real Edge/Chrome; add `-- --headless` for Playwright's Chromium
+cd extension && npm run check                                # typecheck + 72 unit tests + build into build-check/ (dist/ untouched)
+cd extension && npm run e2e                                  # 82 checks in a real Edge/Chrome; add `-- --headless` for Playwright's Chromium
 ```
 
 `npm run e2e` starts its own backend on a free port with a temporary data folder and serves x.com from a
-fixture: it never touches your data, X or an archive service. CI runs all three on every push.
+fixture with a CSP like X's: it never touches your data, X or an archive service. CI runs all three on every push.
 
 Not yet verified: a capture on live x.com with a logged-in session (the extractor fixtures are synthetic,
 modelled on the S1 spike's markup) and the Day 7 shakedown in `PLAN.md`.
