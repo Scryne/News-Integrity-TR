@@ -52,6 +52,8 @@ export class Tape {
       if (!tight()) break;
     }
     list.scrollLeft = list.scrollWidth;
+    if (node.dataset.fit === "run") list.tabIndex = 0; // it scrolls, so the keyboard must reach it
+    else list.removeAttribute("tabindex");
   }
 }
 

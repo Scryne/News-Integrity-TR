@@ -108,9 +108,9 @@ Yukarıdaki değerler açık temadır; loş ve siyah temada şunlar değişir:
 
 | Token | Loş ve siyah |
 |---|---|
-| body / body-low / rim | `#34434F` / `#26323C` / `#4C5E6C` |
-| groove / well | `#10181E` / `#2B3843` |
-| key / key-low / key-edge | `#50626F` / `#455764` / `#141D24` |
+| body / body-low / rim | `#2E3B46` / `#222D36` / `#4C5E6C` |
+| groove / well | `#10181E` / `#1F2932` |
+| key / key-low / key-edge | `#44545F` / `#3A4954` / `#141D24` |
 | ink / soft | `#F2F7FA` / `#C3D1DB` |
 | tape | `#F6F4E8` |
 | axis-0 / axis-1 / axis-2 / axis-3 / axis-k (tuşlarda) | `#C0C5FF` / `#FFC88A` / `#86E6D8` / `#F5BBEE` / `#DBE6EE` |

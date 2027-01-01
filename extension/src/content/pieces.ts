@@ -140,9 +140,9 @@ export function idField(
 
 export function problemList(problems: Problem[]): HTMLElement {
   return h(
-    "ul",
+    "div",
     { class: "notice warn", role: "alert", id: "nit-problems" },
-    ...problems.map((p) => h("li", {}, icon("alert"), p.message)),
+    h("ul", {}, ...problems.map((p) => h("li", {}, icon("alert"), p.message))),
   );
 }
 

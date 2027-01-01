@@ -23,13 +23,14 @@ const STRIP_CSS = `
   --face: #FBFDFE; --face-low: #E3EBF1; --ink: #16232E; --edge: #8195A5; --rim: #C2CFD9; --focus: #2F3AA8;
 }
 :host([data-theme="dim"]), :host([data-theme="black"]) {
-  --face: #50626F; --face-low: #435461; --ink: #F2F7FA; --edge: #0E161C; --rim: #5E7180; --focus: #FFFFFF;
+  --face: #44545F; --face-low: #3A4954; --ink: #F2F7FA; --edge: #0E161C; --rim: #5E7180; --focus: #FFFFFF;
 }
 :host([data-shape="own"]) { position: relative; padding: 6px 0 9px; }
 .strip { display: flex; gap: 4px; }
 :host([data-shape="stack"]) .strip { flex-direction: column; }
 button {
   all: unset; box-sizing: border-box; cursor: pointer; display: grid; place-items: center;
+  touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none;
   height: 24px; width: 52px; border-radius: 6px;
   font: 600 12px/1 "NIT Sans", "Segoe UI", system-ui, sans-serif; color: var(--ink);
   background: linear-gradient(var(--face), var(--face-low));
@@ -42,7 +43,7 @@ button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 :host([data-shape="pair"]) button { width: 24px; }
 :host([data-shape="pair"]) .icon { display: block; }
 :host([data-shape="pair"]) .name { position: absolute; clip-path: inset(50%); }
-@media (hover: hover) { button:hover { background: var(--face); } }
+@media (hover: hover) and (pointer: fine) { button:hover { background: var(--face); } }
 @media (forced-colors: active) { button { border: 1px solid ButtonText; } }
 @media (prefers-reduced-motion: reduce) { button { transition: none; } }
 `;
