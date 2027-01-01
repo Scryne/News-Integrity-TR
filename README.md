@@ -42,6 +42,16 @@ A different backend port: `NIT_BACKEND=http://127.0.0.1:<port> npm run build` (l
 
 ## 3. Capturing
 
+![Coding keyboard open under a post: four codes and an account category are pressed, and the tape lists the codes observed in this post](docs/screenshots/coding-light.webp)
+
+*Each code is a key. The corner marks show what the main image will hold.*
+
+| After saving | On a narrow screen |
+|---|---|
+| ![Printed label on the dark theme: evidence name, full SHA-256, account, post number and the four recorded codes](docs/screenshots/label-dark.webp) | <img src="docs/screenshots/narrow-light.webp" width="260" alt="The panel at 390 pixels: one axis at a time behind named tabs, with the save button fixed at the bottom"> |
+
+*The page, accounts and posts in these pictures are invented.*
+
 - Every post gets **Yakala** and **Kenar** buttons in the free space under the author's picture. Click **Yakala**:
   a keyboard opens at the bottom. Each code is a key, one row per axis; the categories are on the last row. The
   panel also says whether the numeric id (rest_id) was read and from where.
