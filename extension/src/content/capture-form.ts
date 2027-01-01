@@ -6,7 +6,7 @@ import { h, icon, type Child } from "./dom";
 import { buildKeyboard, CATEGORY_TAB, definitionOf } from "./keyboard";
 import { buildCaptureMeta, NO_ID, refreshed, type TypedId } from "./meta";
 import {
-  caution, cautions, closeAction, EDGE_LABEL, failureView, formActions, idField, markFields, panel, problemList, record,
+  caution, cautions, closeAction, EDGE_LABEL, failureView, formActions, idField, panel, record, reportProblems,
   RequestIds, restoredNotice, whileBusy, type IdField, type PostHooks,
 } from "./pieces";
 import { printedCode, Tape } from "./tape";
@@ -257,9 +257,9 @@ export function openCaptureOverlay(opened: Extraction, hooks: CaptureHooks): voi
 
     const save = async (confirmed = false): Promise<void> => {
       if (panel.busy) return;
-      const problems = ((built) => (built.ok ? [] : built.problems))(build(opened));
-      panel.alert(problems.length > 0 && problemList(problems));
-      const first = markFields(fields, problems);
+      const check = () => ((built) => (built.ok ? [] : built.problems))(build(opened));
+      const problems = check();
+      const first = reportProblems(problems, () => fields, check);
       tape.missing = problems.some((p) => p.field === "codes");
       if (problems.length) {
         if (first?.name === "category") keyboard.showTab(CATEGORY_TAB);

@@ -121,8 +121,9 @@ export function idField(
             {
               class: "quiet", type: "button",
               onclick: () => {
-                Object.assign(slot, { value, method: "known-account" });
                 input.value = value;
+                input.dispatchEvent(new Event("input", { bubbles: true }));
+                Object.assign(slot, { value, method: "known-account" });
                 onReused(input);
               },
             },
@@ -138,7 +139,7 @@ export function idField(
 
 // --- problems and failures ------------------------------------------------------------
 
-export function problemList(problems: Problem[]): HTMLElement {
+function problemList(problems: Problem[]): HTMLElement {
   return h(
     "div",
     { class: "notice warn", role: "alert", id: "nit-problems" },
@@ -147,7 +148,7 @@ export function problemList(problems: Problem[]): HTMLElement {
 }
 
 /** Marks the fields the problems belong to and returns the control of the first one. */
-export function markFields(fields: Partial<Record<Field, HTMLElement>>, problems: Problem[]): { name: Field; control: HTMLElement } | null {
+function markFields(fields: Partial<Record<Field, HTMLElement>>, problems: Problem[]): { name: Field; control: HTMLElement } | null {
   const wrong = new Set(problems.map((p) => p.field));
   let first: { name: Field; control: HTMLElement } | null = null;
   for (const [name, el] of Object.entries(fields) as [Field, HTMLElement][]) {
@@ -161,6 +162,31 @@ export function markFields(fields: Partial<Record<Field, HTMLElement>>, problems
   }
   return first;
 }
+
+/**
+ * Shows what keeps the form from being saved, and lets go of each line as soon as
+ * it is put right: a list that still asks for a code already chosen misleads.
+ */
+export function reportProblems(
+  problems: Problem[], fields: () => Partial<Record<Field, HTMLElement>>, check: () => Problem[],
+): { name: Field; control: HTMLElement } | null {
+  panel.alert(problems.length > 0 && problemList(problems));
+  let shown = said(problems);
+  if (problems.length) {
+    panel.onEdit = () => {
+      const left = check();
+      if (said(left) !== shown) {
+        shown = said(left);
+        if (left.length) panel.amend(problemList(left));
+        else panel.alert();
+      }
+      markFields(fields(), left);
+    };
+  }
+  return markFields(fields(), problems);
+}
+
+const said = (problems: Problem[]) => problems.map((p) => p.message).join("\n");
 
 const FAILURE_TITLE: Record<Failure["kind"], string> = {
   backend_down: "Yerel backend'e ulaşılamıyor",

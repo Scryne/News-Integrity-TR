@@ -344,7 +344,7 @@ FastAPI, **bound to 127.0.0.1 only**, default port **8765**. No auth (localhost,
 | `GET /healthz` | — | `{status, version, data_dir, phase, taxonomy_version}` | Extension pings this to distinguish "backend down" from other failures |
 | `GET /api/taxonomy` | — | `{version, groups: {H, E, I}, categories: [{key, label}], codes: [{code, group_prefix, label, description, international_equivalent}]}` | Feeds the overlay checkboxes + category select; `version` is the stamp source for `evidence.taxonomy_version` |
 | `POST /api/captures` | multipart: `meta` (JSON), `viewport` (PNG), `crop` (PNG, optional) | `201 {evidence_id, seq, screenshot_sha256, viewport_sha256, merged, clock_suspect, replayed}` | The main write path; see below. `409 identity_conflict` (ADR-032), `503` DB busy, `507` disk full |
-| `POST /api/edges` | `{source: {rest_id, handle}, target: {rest_id?, handle}, edge_type, post_url, note?}` | `201 {edge_id, target_resolved}` | Creates source (and target if rest_id present) accounts as needed |
+| `POST /api/edges` | `{source: {rest_id, handle}, target: {rest_id?, handle}, edge_type, post_url, note?}` | `201 {edge_id, target_resolved, earlier_edge_id}` | Creates source (and target if rest_id present) accounts as needed. `earlier_edge_id`: first record of the same interaction on the same post, else null |
 | `GET /api/accounts` | `?handle=` optional filter | list | Lookup, incl. match against handle_history |
 | `GET /api/accounts/{account_id}` | — | account + handle_history | |
 | `GET /api/pending` | `?post_id=` optional | `pending_completion` rows | The completion-pass worklist |
@@ -408,7 +408,7 @@ Message protocol (`chrome.runtime.sendMessage`, request/response):
 | Type | Direction | Payload | Response |
 |---|---|---|---|
 | `CAPTURE_REQUEST` | overlay → SW | `{meta}` | `{ok, evidence_id?, seq?, merged?, coverage?, clock_suspect?, replayed?, kind?, error?}` |
-| `EDGE_REQUEST` | overlay → SW | edge body (as in `POST /api/edges`) | `{ok, edge_id?, target_resolved?, error?}` |
+| `EDGE_REQUEST` | overlay → SW | edge body (as in `POST /api/edges`) | `{ok, edge_id?, target_resolved?, earlier_edge_id?, error?}` |
 | `TAXONOMY_GET` | content → SW | — | `{ok, taxonomy?}` — full `{version, groups, categories, codes}` payload (SW proxies `GET /api/taxonomy`, never cached: the panel must show the codebook the backend stamps) |
 | `HEALTH_CHECK` | content → SW | — | `{ok, backendUp, phase, taxonomyVersion}`; asked again right before saving |
 | `ACCOUNT_LOOKUP` | content → SW | `{handle}` | `{ok, ids}` — recorded accounts with this handle (ADR-032) |

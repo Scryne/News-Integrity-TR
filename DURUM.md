@@ -3,21 +3,22 @@
 > **Ne bu dosya:** sertifika değil **envanter**. Ölçülen gerçek durum; "doğrulanmadı" yazan satır kusur değil, kayıt.
 > Kapanış standardı: `ScryneOS/🎯 100-Command-Center/Kapanis-Standardi.md`
 
-**Ölçüm tarihi:** 2026-12-31 (denetim turu 7; önceki: 2026-11-25)
+**Ölçüm tarihi:** 2027-01-01 (önceki: 2026-12-31, 2026-11-25)
 
-**Yayına hazır karnesi (2026-11-25):** Kod ✅ · Ürün ✅ (fikstür x.com'da uçtan uca) · Ön yüz ✅ (vitrin: siniyor) · Belge ✅ ·
-Kapı: ağaç temiz (`.docx` meta verisi temiz), geçmişte `f8eaf91` (11-03 `gh pr merge`) gerçek e-posta kimliği ve eski
-fikstür hesabı `@gundemhaber`; geçmişi yeniden yazma kararı Scryne'da · Dış: canlı x.com'da ilk yakalama (Scryne'ın oturumu),
-Gün 7 saha turu. Bundan sonra bulunan "v2 fikirleri"ne girer.
+**Kalan:** canlı x.com'da ilk yakalama (oturum açık tarayıcı gerekir) ve Gün 7 saha turu. Bundan sonra bulunan
+"v2 fikirleri"ne girer.
 
-## 2027-01-01: yeni arayüz (`arayuz-kapi-b` dalı, birleştirilmedi)
+## 2027-01-01: yeni arayüz ve depo temizliği
 
-Panel alttan açılan bir kodlama klavyesi oldu: `DESIGN.md`, ADR-033. 128 işlevin yeni yeri ve nasıl sınandığı:
-`docs/arayuz-islev-envanteri.md`. Backend, API ve dışa aktarma biçimleri değişmedi.
+Panel alttan açılan bir kodlama klavyesi oldu: `DESIGN.md`, ADR-033. Hiçbir işlev kaldırılmadı; backend, API ve dışa
+aktarma biçimleri değişmedi.
 
-- **Ölçüm:** eklenti tsc + **72** birim + derleme; uçtan uca **88** denetim (önce 35), X'inki gibi sıkı CSP altında;
-  saklanan iki görüntü çıplak sayfayla piksel piksel aynı (dört yerleşim, üç tema).
-- **Yapılmadı:** canlı x.com'da deneme, gerçek telefonda deneme, README kareleri.
+- **Ölçüm:** backend pytest **150**, ruff temiz; eklenti tsc + **72** birim + derleme; uçtan uca **91** denetim
+  (önce 35), X'inki gibi sıkı CSP altında; saklanan iki görüntü çıplak sayfayla piksel piksel aynı (dört yerleşim,
+  üç tema). `npm audit` 0, `pip-audit` 0.
+- **Depodan çıkan:** Faz 0 deneme kodu, ham çıktıları ve ekran görüntüleri (gerçek X hesapları görünüyordu; bulgular
+  adsız olarak `docs/SPIKES.md`'de), eski tasarım taslakları, kullanılmayan eski kod kitabı.
+- **Yapılmadı:** canlı x.com'da ve gerçek telefonda deneme.
 
 ## 2026-12-31: denetim turu 7
 
@@ -33,7 +34,7 @@ Panel alttan açılan bir kodlama klavyesi oldu: `DESIGN.md`, ADR-033. 128 işle
 
 ## 2026-11-25
 
-- **Fikstür hesabı:** test ve e2e fikstüründe tek gerçek görünen hesap `@gundemhaber` / "Gündem Haber" idi, manipülasyon
+- **Fikstür hesabı:** test ve e2e fikstüründe gerçek görünen bir hesap adı vardı, manipülasyon
   kodlarıyla etiketli; diğerleri açıkça uydurma (`@hedefhesap`, `@kaynakhesap`). `@ornekhaber` / "Örnek Haber Hesabı"
   oldu (X adı en çok 15 karakter: ilk denenen 16 karakterlik ad ayıklayıcıda 12 testi düşürdü, kural doğru çalışıyor).
 - **Ölçüm:** eklenti `npm run check` (tsc + 26 birim + derleme) temiz; backend pytest 55; Edge E2E 15/15 (ayrı veri kökü,

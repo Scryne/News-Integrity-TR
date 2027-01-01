@@ -44,6 +44,28 @@ def test_edge_with_resolved_target_creates_account(client):
     assert [h["handle"] for h in target["handle_history"]] == ["kaynak"]
 
 
+def test_the_same_interaction_again_names_the_earlier_edge(client):
+    def post(**changes):
+        body = {
+            "source": {"rest_id": AUTHOR_ID, "handle": AUTHOR},
+            "target": {"handle": "kaynakhesap"},
+            "edge_type": "quote",
+            "post_url": f"https://x.com/{AUTHOR}/status/1811111111111111111",
+        } | changes
+        return client.post("/api/edges", json=body).json()
+
+    first = post()
+    assert first["earlier_edge_id"] is None
+    again = post(target={"handle": "KaynakHesap", "rest_id": "44196397"})
+    assert again["earlier_edge_id"] == first["edge_id"] and again["edge_id"] != first["edge_id"]
+    # The account is known by id now: its new name is still the same target.
+    renamed = post(target={"handle": "yeniad", "rest_id": "44196397"}, confirm_identity=True)
+    assert renamed["earlier_edge_id"] == again["edge_id"]
+    assert post(edge_type="reply")["earlier_edge_id"] is None
+    assert post(target={"handle": "baskahesap"})["earlier_edge_id"] is None
+    assert post(post_url=f"https://x.com/{AUTHOR}/status/1811111111111111112")["earlier_edge_id"] is None
+
+
 def test_bulk_archive_creates_pending_rows_and_jobs(client):
     capture(client)  # makes the account known
     response = client.post(

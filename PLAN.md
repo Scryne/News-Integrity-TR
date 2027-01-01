@@ -13,7 +13,7 @@ Throwaway code only. Output: `docs/SPIKES.md` recording findings, chosen techniq
 
 ### S1 — rest_id + follower_count extraction from the X DOM ✅ DONE (verdict GO) — Risk R1
 The tweet `article` DOM does not expose the author's numeric ID or follower count as plain attributes. **Chosen technique (ADR-026 / `docs/SPIKES.md` §S1): DOM-anchor, not the React-fiber walk** — the fiber walk was no-go (media-source misattribution). The author's `rest_id` is the numeric prefix of the follow/unfollow button's `data-testid` (`"<rest_id>-follow"` / `"-unfollow"`), gated by a mandatory aria-`@handle` self-check (accept only if the button's `@handle` == the visible author, else fall through — misattribution impossible).
-- [x] Read-only console snippet (`spikes/s1-rest-id/console-snippet-dom-anchor.js`) that, given an `article[data-testid="tweet"]`, returns the author `rest_id` (+ handle, tweet_id, created_at) via DOM anchors and cross-checks the visible author.
+- [x] Read-only console snippet that, given an `article[data-testid="tweet"]`, returns the author `rest_id` (+ handle, tweet_id, created_at) via DOM anchors and cross-checks the visible author.
 - [x] Tested on timeline, permalink, quoted, reply, repost + two follow-state checks (a)/(b): 0 misattribution; inline anchor present for not-followed, absent for followed/timeline.
 - [x] Documented the anchors + follow-state coverage rule (`docs/SPIKES.md` §S1).
 - [x] Fallback ladder (revised, ADR-026): (1) post-inline anchor + self-check → (2) profile-page header anchor (~universal; also gives follower_count) → (3) hover-card scrape (opportunistic) → (4) manual paste. Capture never blocked.

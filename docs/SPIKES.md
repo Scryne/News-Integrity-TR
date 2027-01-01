@@ -6,23 +6,20 @@ S3 GO. Phase 0 is CLOSED.**
 
 **Phase-gate status:** the gate is now OPEN for all Phase-0-dependent production
 work. S1 was the **last open Phase-0 gate**; its fallback-approach decision is
-closed and recorded as **ADR-026** (draft pending commit to `DECISIONS.md`).
+closed and recorded as **ADR-026** in `DECISIONS.md`.
 Downstream build constraints still stand *outside* the Phase-0 gate — notably the
 Wayback adapter block (SPN2 refuses x.com, ADR-025) and archive.today manual-first
 (ADR-007/S2); these gate specific adapters, not Phase 0.
 
 Source: Scryne's 2026-07-17 spike run (combined spikes-extension helper +
-`archive_probe.py`). Paste-backs recorded in `spikes/s1-rest-id/README.md`,
-`spikes/s2-archive/README.md`, `spikes/s3-capture/README.md`. Raw data:
-`spikes/spikes-test/`, `spikes/s1-rest-id/s1-deduplicated.json`,
-`spikes/s2-archive/s2-probe-output-2026-07-17.log`.
+`archive_probe.py`). The throwaway code, its raw output and screenshots were removed
+from the repository on 2027-01-01: they showed real X accounts. Account names and ids
+below are replaced by letters; the findings are unchanged.
 
 Exception — provenance note: the **S2 authenticated-SPN2 confirmation run
 (2026-07-19)** below was **Claude-executed in-session at Scryne's explicit
 instruction** (S3 keys from `.env`), not a Scryne paste-back. Flagged distinctly so
-the paste-back-only provenance model is not misrepresented. Raw log:
-`spikes/s2-archive/s2-auth-spn2-output-2026-07-19.log`; paste-back in
-`spikes/s2-archive/README.md`.
+the paste-back-only provenance model is not misrepresented.
 
 Phase gate: production code does not start until all three spikes have a
 go/no-go verdict recorded here.
@@ -37,7 +34,7 @@ with a mandatory aria-`@handle` self-check and a profile-page fallback (recorded
 *fiber-walk* approach only (retained below). **S1 was the last open Phase-0 gate;
 with this verdict all of S1/S2/S3 carry a go/no-go and Phase 0 is closed.** The
 fallback-approach decision — the only remaining S1 open item — is **CLOSED**,
-recorded as **ADR-026** (draft pending commit): DOM-anchor primary + self-check,
+recorded as **ADR-026**: DOM-anchor primary + self-check,
 revised fallback ladder, GraphQL interception parked.
 
 The fiber-walk finding below is kept as a point-in-time record of *why the fiber
@@ -52,18 +49,17 @@ Findings:
   reached. Every `ok_rest_id=true` resolution instead came from
   `…tweet[.quoted_status].entities.media[0].additional_media_info.source_user.user_results.result`
   — the **media source user, not the post author**. Proven on the go/no-go
-  permalink page: author is @bpthaber (visible in the S3 crop of the same page),
-  but S1 resolved @aykiri / 367071498, the account the embedded video is
+  permalink page: author is account A (visible on the same page),
+  but S1 resolved account B, the account the embedded video is
   attributed to. The `ok_rest_id=true` flags are false positives.
-- Rows without attributed media resolved nothing (0/8 on the sama permalink).
+- Rows without attributed media resolved nothing (0/8 on another permalink).
 - `followers_from` was only ever `legacy`, on that same media path;
   `relationship_counts` never observed.
 - `quoted_author` / `retweeted_author` / `reply_to`: null in every row.
 - Obfuscated fiber key suffix changes on every page navigation, stable across
   all rows within one page ⇒ prefix matching is mandatory.
-- **Repost coverage closed (2026-07-18 re-run,
-  `nit-s1-reports-2026-07-18T17-41-41-532Z.json`).** Re-run on Scryne's own
-  profile (`x.com/whosb3rkay`); all 5 scanned rows were genuine repost rows
+- **Repost coverage closed (2026-07-18 re-run).** Re-run on the maintainer's own
+  profile; all 5 scanned rows were genuine repost rows
   (visually confirmed by the "yeniden yayınladı" banner — not machine-recorded
   in the export; a profile-repost substitute for the originally-requested
   home-timeline row, same repost render path). Even with repost rows exercised,
@@ -78,13 +74,11 @@ Findings:
 
 Source (Scryne's paste-backs, 2026-07-19/20): five page-type runs — `Home
 timeline`, `Permalink`, `Quoted post`, `Reply`, `Repost` — plus two targeted
-follow-state checks (a)/(b). Read-only console snippet
-`spikes/s1-rest-id/console-snippet-dom-anchor.js` (no network).
+follow-state checks (a)/(b), run with a read-only console snippet (no network).
 
 - **Author rest_id is carried by the follow/unfollow button's `data-testid`
   (`"<rest_id>-follow"` / `"-unfollow"`).** On the four `/status/` permalink runs the
-  focused-post author resolved correctly on 3/4 — umunsiofficial `994935396248276992`,
-  numbertwentytu `1648744476930654208`, rejturk `1376312098108608513` — each with the
+  focused-post author resolved correctly on 3/4 — accounts C, D and E — each with the
   button's aria `@handle` matching the visible author.
 - **Zero misattribution across every row of all five runs.** A resolved id is always
   the correct author (aria `@handle` == post author); otherwise the row is a clean
@@ -93,13 +87,13 @@ follow-state checks (a)/(b). Read-only console snippet
   equals the post's visible author, else fall through — which makes misattribution
   structurally impossible.
 - **The inline anchor renders only for accounts you do NOT follow.** The one absent
-  permalink (platcornweb) and check (a) on a followed account (`erenn0189`:
+  permalink (account F) and check (a) on a followed account (account G:
   `match=absent`, `follow_anchors=[]`, no subscribe button) pin the trigger to the
   **follow relationship**, not subscription layout. Timeline articles carry no anchor
   at all (Home-timeline run 4/4 absent) — the author rest_id is simply not in a
   timeline article's DOM.
 - **Profile-page fallback closes the followed/timeline gap.** Check (b) on the followed
-  account's profile header returned `data-testid="1470799207837667331-unfollow"` — the
+  account's profile header returned `data-testid="<rest_id>-unfollow"` — the
   profile header follow/unfollow button carries the owner's rest_id regardless of
   follow state, so it is a ~universal author-rest_id source (own profile "Edit profile"
   excepted; not a study subject). The header also shows **follower_count as text**, so
@@ -123,7 +117,7 @@ design detail, not part of this verdict** ("post has no id → visit the author'
 once → read id + follower from the header → upsert/cache by rest_id"); ADR-026 points at
 this direction without mandating an implementation.
 
-**Decision (S1 fallback-approach) — CLOSED → ADR-026 (draft pending commit).**
+**Decision (S1 fallback-approach) — CLOSED → ADR-026.**
 DOM-anchor primary + mandatory aria-`@handle` self-check; revised fallback ladder
 (primary post-inline anchor → fallback-1 profile-page header anchor → fallback-2
 hovercard, opportunistic → backstop candidate 2 manual paste); candidate 4 (GraphQL

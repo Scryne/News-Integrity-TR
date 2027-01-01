@@ -262,8 +262,7 @@ async function edge(body: EdgeBody): Promise<EdgeResponse> {
       body: JSON.stringify(body),
     });
     if (!response.ok) return asFailure(response);
-    const result = (await response.json()) as { edge_id: number; target_resolved: boolean };
-    return { ok: true, ...result };
+    return { ok: true, ...((await response.json()) as Omit<Extract<EdgeResponse, { ok: true }>, "ok">) };
   } catch (error) {
     return unreachable(error);
   }

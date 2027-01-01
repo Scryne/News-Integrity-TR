@@ -50,6 +50,8 @@ export class Panel {
 
   /** Told the panel's upper edge whenever its size changes, except during a save. */
   onResize: ((top: number) => void) | null = null;
+  /** Runs after every change in the form, once its own handlers have. */
+  onEdit: (() => void) | null = null;
   private readonly sizes = new ResizeObserver(() => {
     if (this.isOpen && !this.working) this.onResize?.(this.top);
   });
@@ -106,6 +108,7 @@ export class Panel {
       this.body,
       h("button", { class: "close", type: "button", "aria-label": "Paneli kapat", onclick: () => this.close() }, icon("close")),
     );
+    for (const type of ["input", "change"]) this.section.addEventListener(type, () => this.onEdit?.());
     this.sizes.disconnect();
     this.sizes.observe(this.section);
     this.root.replaceChildren(h("style", {}, STYLES), this.marks.node, this.section);
@@ -186,8 +189,14 @@ export class Panel {
     const nodes = present(children);
     this.alerts.replaceChildren(...nodes);
     this.alerts.hidden = nodes.length === 0;
+    if (!nodes.length) this.onEdit = null;
     this.alerts.scrollTop = 0;
     if (nodes.length) this.alerts.scrollIntoView({ block: "nearest" });
+  }
+
+  /** Changes what the alert says without moving the form under the reader's hand. */
+  amend(alert: HTMLElement): void {
+    this.alerts.replaceChildren(alert);
   }
 
   focus(selector?: string): void {

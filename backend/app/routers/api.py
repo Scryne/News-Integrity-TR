@@ -182,11 +182,16 @@ def _create_edge(body: EdgeIn, session: Session, settings: Settings) -> dict:
             post_url=body.post_url,
             note=body.note,
         )
+        earlier = edges.earlier_edge_id(session, edge)
         session.commit()
     except BaseException:
         session.rollback()
         raise
-    return {"edge_id": edge.id, "target_resolved": edge.target_account_id is not None}
+    return {
+        "edge_id": edge.id,
+        "target_resolved": edge.target_account_id is not None,
+        "earlier_edge_id": earlier,
+    }
 
 
 def _account_dict(session: Session, account: Account, with_history: bool) -> dict:

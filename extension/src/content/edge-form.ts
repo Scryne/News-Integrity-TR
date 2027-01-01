@@ -5,7 +5,7 @@ import { send } from "./client";
 import { h } from "./dom";
 import { buildEdgeBody, NO_ID, type Field, type TypedId } from "./meta";
 import {
-  caution, cautions, closeAction, EDGE_LABEL, failureView, formActions, idField, markFields, panel, problemList, record, RequestIds,
+  caution, cautions, closeAction, EDGE_LABEL, failureView, formActions, idField, panel, record, reportProblems, RequestIds,
   restoredNotice, whileBusy, type PostHooks,
 } from "./pieces";
 import { edgeTape } from "./tape";
@@ -130,14 +130,15 @@ function show(extraction: Extraction, postId: string, author: string, hooks: Pos
 
   const save = async (confirmed = false): Promise<void> => {
     if (panel.busy) return;
-    const built = buildEdgeBody(extraction, {
-      candidate: chosen,
-      sourceId: slot(draft.sourceIds, chosen.source.handle),
-      targetId: slot(draft.targetIds, keyOf(chosen)),
-      note: draft.note,
-    });
-    panel.alert(!built.ok && problemList(built.problems));
-    markFields(fields, built.ok ? [] : built.problems)?.control.focus();
+    const build = () =>
+      buildEdgeBody(extraction, {
+        candidate: chosen,
+        sourceId: slot(draft.sourceIds, chosen.source.handle),
+        targetId: slot(draft.targetIds, keyOf(chosen)),
+        note: draft.note,
+      });
+    const built = build();
+    reportProblems(built.ok ? [] : built.problems, () => fields, () => ((now) => (now.ok ? [] : now.problems))(build()))?.control.focus();
     if (!built.ok) return;
     const edge = { ...built.value, confirm_identity: confirmed, request_id: requestIds.for(built.value) };
     const response = await whileBusy(actions, () => send<Extract<EdgeResponse, { ok: true }>>({ type: "EDGE_REQUEST", edge }));
@@ -158,7 +159,11 @@ function show(extraction: Extraction, postId: string, author: string, hooks: Pos
           h("p", { class: "lead" }, "Bu gönderide gözlenen"),
           h("p", {}, `${EDGE_LABEL[edge.edge_type]}: `, h("span", { class: "mono" }, `@${edge.source.handle} → @${edge.target.handle}`)),
         ),
-        h("div", { class: "remarks" }, h("p", {}, response.target_resolved ? "Hedef hesap kimliğiyle bağlandı." : "Hedef kimliği bilinmiyor; kullanıcı adıyla saklandı.")),
+        h(
+          "div", { class: "remarks" },
+          response.earlier_edge_id !== null && caution(`Aynı etkileşim daha önce de kaydedilmişti (kenar #${response.earlier_edge_id}). İkisi de saklandı.`),
+          h("p", {}, response.target_resolved ? "Hedef hesap kimliğiyle bağlandı." : "Hedef kimliği bilinmiyor; kullanıcı adıyla saklandı."),
+        ),
       ),
       closeAction(),
     );

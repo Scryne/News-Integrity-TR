@@ -110,6 +110,8 @@ const ctx = await chromium.launchPersistentContext(join(out, "profile"), {
 });
 await ctx.route("https://x.com/**", (route) => route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "content-security-policy": CSP }, body: page }));
 const tab = ctx.pages()[0] ?? (await ctx.newPage());
+// A real window is a little narrower, which puts the column on a part of a pixel: letters then differ from a later picture at 1280.
+await tab.setViewportSize({ width: 1280, height: 800 });
 await tab.goto("https://x.com/ornekhaber/status/1811111111111111111");
 const consoleErrors = [];
 tab.on("console", (m) => m.type() === "error" && consoleErrors.push(m.text()));
@@ -181,7 +183,9 @@ check("the id itself is shown", await panel.getByText("1234567890123456789", { e
 await panel.getByRole("button", { name: "Kanıtı kaydet" }).click();
 check("validation lists missing fields", (await panel.locator(".notice.warn li").count()) === 2);
 await choose("news");
+check("a problem put right leaves the list", (await panel.locator(".notice.warn li").allInnerTexts()).join() === "En az bir kod seçin." && (await panel.locator("#nit-category.invalid").count()) === 0);
 await panel.locator('label[for="nit-code-H1"]').click();
+check("and the list goes with the last one", (await panel.locator(".alerts").isHidden()) && (await panel.locator(".invalid").count()) === 0);
 await panel.locator('label[for="nit-code-H4"]').click();
 await panel.locator("#nit-note").fill("E2E: eski görüntü güncel gibi sunulmuş");
 await tab.screenshot({ path: join(out, "02-panel-filled.png") });
@@ -217,6 +221,7 @@ await tab.locator("#p2 nit-strip button", { hasText: "Kenar" }).click();
 await panel.getByRole("button", { name: "Kenarı kaydet" }).click();
 await panel.getByText("Kenar kaydedildi").waitFor({ timeout: 10000 });
 check("edge overlay saves the detected quote", await panel.getByText("kullanıcı adıyla saklandı").isVisible());
+check("an interaction recorded before is said to be", await panel.getByText("daha önce de kaydedilmişti (kenar #1)").isVisible());
 await tab.keyboard.press("Escape");
 
 // --- the page must not hear what is typed in the panel -------------------------------

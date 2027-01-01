@@ -99,7 +99,7 @@ export type CaptureResponse =
     }
   | Failure;
 
-export type EdgeResponse = { ok: true; edge_id: number; target_resolved: boolean } | Failure;
+export type EdgeResponse = { ok: true; edge_id: number; target_resolved: boolean; earlier_edge_id: number | null } | Failure;
 export type TaxonomyResponse = { ok: true; taxonomy: Taxonomy } | Failure;
 export type HealthResponse = { ok: true; backendUp: boolean; phase: string | null; taxonomyVersion: string | null };
 export type AccountsResponse = { ok: true; ids: string[] } | Failure;

@@ -9,12 +9,33 @@ the export can always show who the edge pointed at when it was observed.
 
 from __future__ import annotations
 
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.errors import unprocessable
 from app.models import Edge
 from app.services import accounts
 from app.services.x_urls import parse_status_url, same_handle
+
+
+def earlier_edge_id(session: Session, edge: Edge) -> int | None:
+    """The first record of the same interaction on the same post, if there is one.
+
+    Observing it again is allowed; the researcher is told, so that a count over
+    ``edges.csv`` does not take one interaction for two by surprise.
+    """
+    same_target = func.lower(Edge.target_handle_raw) == edge.target_handle_raw.lower()
+    if edge.target_account_id is not None:
+        same_target = or_(same_target, Edge.target_account_id == edge.target_account_id)
+    return session.scalar(
+        select(func.min(Edge.id)).where(
+            Edge.id < edge.id,
+            Edge.source_account_id == edge.source_account_id,
+            Edge.edge_type == edge.edge_type,
+            Edge.post_url == edge.post_url,
+            same_target,
+        )
+    )
 
 
 def create_edge(

@@ -5,7 +5,8 @@ You browse X yourself; on a post you click **Yakala**, tag it with the codebook,
 screenshot, its SHA-256, a write-once sidecar and two archive jobs. Nothing is crawled, nothing leaves your
 machine except the archive submissions you complete yourself.
 
-- Design: `ARCHITECTURE.md` · decisions: `DECISIONS.md` (ADR-001…032) · plan: `PLAN.md` · spikes: `docs/SPIKES.md`
+- Design: `ARCHITECTURE.md` · decisions: `DECISIONS.md` (ADR-001…033) · plan: `PLAN.md` · early experiments: `docs/SPIKES.md`
+- Research plan (Turkish): `docs/Proje-Plani-v1.0.docx` · measured state (Turkish): `DURUM.md`
 - Interface design and tokens: [`DESIGN.md`](DESIGN.md) · codebook: `taxonomy.json` (v1.1, 22 codes)
 
 ## 1. Backend (Python 3.12)
@@ -111,9 +112,9 @@ S3 keys) keep the automated path ready for non-X URLs and for the day archive.or
 ## 7. Tests
 
 ```bash
-cd backend && .venv/Scripts/python.exe -m pytest -q          # 149 tests; `-m ruff check .` for lint
+cd backend && .venv/Scripts/python.exe -m pytest -q          # 150 tests; `-m ruff check .` for lint
 cd extension && npm run check                                # typecheck + 72 unit tests + build into build-check/ (dist/ untouched)
-cd extension && npm run e2e                                  # 88 checks in a real Edge/Chrome; add `-- --headless` for Playwright's Chromium
+cd extension && npm run e2e                                  # 91 checks in a real Edge/Chrome; add `-- --headless` for Playwright's Chromium
 ```
 
 `npm run e2e` starts its own backend on a free port with a temporary data folder and serves x.com from a
