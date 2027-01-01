@@ -9,7 +9,9 @@
 //      (--dist <folder> loads a build made with NIT_OUT=<folder> instead of dist/)
 //
 // x.com is never contacted: every https://x.com/* request is answered by
-// Playwright from the fixture below (synthetic markup, see test/fixtures.ts).
+// Playwright from scripts/fixture-page.mjs (invented posts, a CSP like X's).
+// With --front <port> the extension talks to a small proxy here, which can lose
+// or replace an answer; the backend behind it does not know.
 // The backend-down path runs first, before the backend is reachable, when
 // --down-first is given and the backend is started by the caller afterwards.
 
@@ -19,6 +21,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
+import { createServer, request } from "node:http";
+import { CSP, page, THEMES } from "./fixture-page.mjs";
 
 const args = Object.fromEntries(
   process.argv.slice(2).reduce((acc, cur, i, all) => (cur.startsWith("--") ? [...acc, [cur.slice(2), all[i + 1]?.startsWith("--") ? "1" : all[i + 1] ?? "1"]] : acc), []),
@@ -38,69 +42,6 @@ function check(name, ok, detail = "") {
   results.push({ name, ok, detail });
   console.log(`${ok ? "OK  " : "FAIL"} ${name}${detail ? ` — ${detail}` : ""}`);
 }
-
-const author = (name, handle, postId, datetime) => `
-  <div data-testid="User-Name" style="display:flex;gap:6px;align-items:baseline">
-    <a href="/${handle}" role="link"><span style="font-weight:700">${name}</span></a>
-    <a href="/${handle}" role="link"><span>@${handle}</span></a><span>·</span>
-    <a href="/${handle}/status/${postId}" role="link"><time datetime="${datetime}">3s</time></a>
-  </div>`;
-const page = `<!doctype html><html lang="tr"><head><meta charset="utf-8"><title>X fixture</title>
-<style>
-  body{margin:0;background:#ffffff;color:#536471;font:15px system-ui,sans-serif}
-  main{width:600px;margin:0 auto;border-left:1px solid #eff3f4;border-right:1px solid #eff3f4}
-  article{background:#f4f7fa;padding:14px 16px;border-bottom:1px solid #d9e1e8;cursor:pointer}
-  a{color:#1d6fb8;text-decoration:none}
-  [data-testid=tweetText]{overflow-wrap:anywhere;margin-top:6px;color:#1d4f91;line-height:1.4}
-  .quote{margin-top:10px;border:1px solid #c9d6e2;border-radius:12px;padding:10px;background:#eaf1f7}
-  header{position:sticky;top:0;z-index:5;height:53px;background:#ffd400}
-  .actions{position:absolute;top:12px;right:16px;display:flex;gap:8px}
-  .actions button{height:32px;border-radius:16px;border:0;background:#0f1419;color:#fff;font-weight:700;padding:0 14px}
-  html.dim body{background:#15202b;color:#8b98a5} html.dim article{background:#15202b;border-color:#38444d} html.dim main{border-color:#38444d}
-  html.dark body{background:#000;color:#71767b} html.dark article{background:#000;border-color:#2f3336} html.dark main{border-color:#2f3336}
-  html.dim [data-testid=tweetText],html.dark [data-testid=tweetText]{color:#e7e9ea}
-  html.dim .actions button,html.dark .actions button{background:#eff3f4;color:#0f1419}
-  main{max-width:100%}
-  .media{height:160px;margin-top:10px;border-radius:12px;background:linear-gradient(135deg,#7fb3e6,#2a6db0)}
-</style></head><body><main>
-<header></header>
-<article data-testid="tweet" id="p1" onclick="location.hash='navigated'">
-  ${author("Örnek Haber Hesabı", "ornekhaber", "1811111111111111111", "2026-07-14T18:03:00.000Z")}
-  <button data-testid="1234567890123456789-follow" aria-label="Takip et @ornekhaber" style="float:right;color:#1d6fb8;background:#fff;border:1px solid #1d6fb8;border-radius:12px">Takip et</button>
-  <div data-testid="tweetText"><span>Son dakika: köprüde trafik durdu, görüntüler 2019'dan.</span></div>
-  <div class="media"></div>
-</article>
-<article data-testid="tweet" id="p2">
-  ${author("Örnek Haber Hesabı", "ornekhaber", "1811111111111111122", "2026-07-15T08:00:00.000Z")}
-  <button data-testid="1234567890123456789-follow" aria-label="Takip et @ornekhaber" style="float:right;color:#1d6fb8;background:#fff;border:1px solid #1d6fb8;border-radius:12px">Takip et</button>
-  <div data-testid="tweetText"><span>Bakın ne demiş</span></div>
-  <div role="link" tabindex="0" class="quote">
-    <div data-testid="User-Name"><span>Kaynak Hesap</span> <span>@kaynakhesap</span> <time datetime="2026-07-01T10:00:00.000Z">1 Tem</time></div>
-    <div data-testid="tweetText"><span>orijinal iddia</span></div>
-  </div>
-</article>
-<article data-testid="tweet" id="p3">
-  ${author("Takip Edilen", "takipedilen", "1811111111111111133", "2026-07-16T09:30:00.000Z")}
-  <div data-testid="tweetText"><span>Zaman akışı satırı: kimlik bağlantısı yok.</span></div>
-</article>
-<article data-testid="tweet" id="p4">
-  <div class="actions"><button>Abone ol</button><button>⋯</button></div>
-  ${author("Uzun Yazan Çok Uzun Görünen Adlı Hesap", "uzunyazanhesap1", "1811111111111111144", "2026-07-17T09:30:00.000Z")}
-  <button data-testid="2234567890123456789-follow" aria-label="Takip et @uzunyazanhesap1" hidden>Takip et</button>
-  <div data-testid="tweetText"><span>${"Çok uzun bir gönderi metni; panelde taşmadan okunmalı. ".repeat(12)}</span><span>https://ornek.example/${"cokuzunbirbaglanti".repeat(8)}</span></div>
-  <button data-testid="tweet-text-show-more-link">Daha fazla göster</button>
-</article>
-<article data-testid="tweet" id="p5" style="height:300px;box-sizing:border-box">
-  ${author("Örnek Haber Hesabı", "ornekhaber", "1811111111111111155", "2026-07-18T09:30:00.000Z")}
-  <button data-testid="1234567890123456789-follow" aria-label="Takip et @ornekhaber" hidden>Takip et</button>
-  <div data-testid="tweetText"><span>Yapışkan başlığın altında kalan gönderi</span></div>
-</article>
-<div style="height:1400px"></div>
-</main><script>
-  // Stand-in for X's one-letter shortcuts, which listen on the document.
-  window.xKeys = [];
-  for (const type of ["keydown", "keypress", "keyup"]) document.addEventListener(type, (e) => window.xKeys.push(e.key), true);
-</script></body></html>`;
 
 // --- tiny PNG reader (RGBA/RGB, 8-bit, filter-aware) for pixel checks ---------
 function readPng(buf) {
@@ -129,6 +70,37 @@ function readPng(buf) {
   return { width, height, at: (x, y) => [...px.subarray(y * stride + x * bpp, y * stride + x * bpp + 3)] };
 }
 
+// --- the proxy between the extension and the backend -----------------------------
+/** What to do with the next matching request: lose the answer, or give another one. */
+let trick = null;
+if (args.front) {
+  const proxy = createServer((req, res) => {
+    const mine = trick && req.method === trick.method && req.url.startsWith(trick.path) ? trick : null;
+    if (mine) trick = null;
+    if (mine?.answer) {
+      req.resume();
+      res.writeHead(mine.answer.status, { "content-type": "application/json", "access-control-allow-origin": req.headers.origin ?? "*" });
+      return void res.end(JSON.stringify(mine.answer.body));
+    }
+    const onward = request(`${backend}${req.url}`, { method: req.method, headers: req.headers }, (answer) => {
+      if (mine?.lose) {
+        answer.resume();
+        // The backend did its work and nobody hears of it. Cut after the first byte: before it the browser sends again by itself.
+        return void answer.on("end", () => {
+          res.writeHead(answer.statusCode, { ...answer.headers, "content-length": "999" });
+          res.write("{", () => req.socket.destroy());
+        });
+      }
+      res.writeHead(answer.statusCode, answer.headers);
+      answer.pipe(res);
+    });
+    onward.on("error", () => req.socket.destroy());
+    req.pipe(onward);
+  });
+  await new Promise((done) => proxy.listen(Number(args.front), "127.0.0.1", done));
+  proxy.unref();
+}
+
 // A kept profile would run the previous build's service worker, on its old port.
 rmSync(join(out, "profile"), { recursive: true, force: true, maxRetries: 5 });
 const ctx = await chromium.launchPersistentContext(join(out, "profile"), {
@@ -136,11 +108,14 @@ const ctx = await chromium.launchPersistentContext(join(out, "profile"), {
   viewport: args.headless ? { width: 1280, height: 800 } : null,
   args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`, "--window-size=1280,900", "--force-device-scale-factor=1"],
 });
-await ctx.route("https://x.com/**", (route) => route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: page }));
+await ctx.route("https://x.com/**", (route) => route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "content-security-policy": CSP }, body: page }));
 const tab = ctx.pages()[0] ?? (await ctx.newPage());
 await tab.goto("https://x.com/ornekhaber/status/1811111111111111111");
+const consoleErrors = [];
+tab.on("console", (m) => m.type() === "error" && consoleErrors.push(m.text()));
+tab.on("pageerror", (e) => consoleErrors.push(String(e)));
 await tab.waitForSelector("nit-strip", { timeout: 10000 });
-check("buttons injected on every post", (await tab.locator("nit-strip").count()) === 5);
+check("buttons injected on every post", (await tab.locator("nit-strip").count()) === 6);
 
 const panel = tab.locator("nit-panel");
 const strip = (id, label) => tab.locator(`#${id} nit-strip button`, { hasText: label });
@@ -157,11 +132,33 @@ const waitForBackend = async (phase) => {
   }
   throw new Error("backend did not start");
 };
+const choose = (category) => panel.locator(`#nit-cat-${category}`).check();
+const setTheme = (name) => tab.evaluate(([background, cls]) => window.setTheme(background, cls), THEMES[name]);
+const codesPressed = () => panel.locator("input[type=checkbox]:checked").evaluateAll((all) => all.map((el) => el.value).join());
 const fill = async (category, ...codes) => {
   await panel.locator("#nit-category").waitFor({ timeout: 10000 });
-  await panel.locator("#nit-category").selectOption(category);
-  for (const code of codes) await panel.locator(`#nit-code-${code}`).check();
+  await choose(category);
+  for (const code of codes) {
+    const key = panel.locator(`#nit-code-${code}`);
+    if (!(await key.isVisible())) await panel.locator(`.tabs [data-for="${code[0]}"]`).click(); // one axis at a time on a narrow screen
+    await key.check();
+  }
 };
+
+/** Pixels that are not the same in two pictures; -1 when the sizes differ. */
+const differing = (a, b) => {
+  if (a.width !== b.width || a.height !== b.height) return -1;
+  let n = 0;
+  for (let y = 0; y < a.height; y++) for (let x = 0; x < a.width; x++) {
+    const p = a.at(x, y), q = b.at(x, y);
+    if (Math.abs(p[0] - q[0]) > 2 || Math.abs(p[1] - q[1]) > 2 || Math.abs(p[2] - q[2]) > 2) n++;
+  }
+  return n;
+};
+const oursHidden = (hidden) => tab.evaluate((off) => { for (const el of document.querySelectorAll("nit-strip, nit-panel")) el.style.display = off ? "none" : ""; }, hidden);
+/** The same piece of a larger picture as the crop holds of it. */
+const pieceOf = (whole, crop, box) => ({ width: crop.width, height: crop.height, at: (x, y) => whole.at(x + box.x, y + box.y) });
+const placeOf = (id) => tab.evaluate((key) => { const r = document.querySelector(`#${key}`).getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y) }; }, id);
 
 if (args["down-first"]) {
   await tab.locator("#p1 nit-strip button", { hasText: "Yakala" }).click();
@@ -179,10 +176,11 @@ if (args["down-first"]) {
 // --- capture with codes, quote-free post ---------------------------------------
 await panel.locator("#nit-category").waitFor({ timeout: 10000 });
 check("click on our button did not trigger the post's own navigation", !tab.url().includes("#navigated"));
-check("identity verified from the follow anchor", await panel.getByText("1234567890123456789").isVisible());
+check("identity read from the follow anchor, with its origin", await panel.getByText("Kimlik okundu (takip düğmesinden)").isVisible());
+check("the id itself is shown", await panel.getByText("1234567890123456789", { exact: true }).isVisible());
 await panel.getByRole("button", { name: "Kanıtı kaydet" }).click();
 check("validation lists missing fields", (await panel.locator(".notice.warn li").count()) === 2);
-await panel.locator("#nit-category").selectOption("news");
+await choose("news");
 await panel.locator('label[for="nit-code-H1"]').click();
 await panel.locator('label[for="nit-code-H4"]').click();
 await panel.locator("#nit-note").fill("E2E: eski görüntü güncel gibi sunulmuş");
@@ -190,7 +188,7 @@ await tab.screenshot({ path: join(out, "02-panel-filled.png") });
 await panel.getByRole("button", { name: "Kanıtı kaydet" }).click();
 await panel.getByText("Kanıt kaydedildi").waitFor({ timeout: 15000 });
 const stampText = await panel.locator(".stamp").innerText();
-check("stamp shows canonical name and hash", /1234567890123456789-0001/.test(stampText) && /sha256 [0-9a-f]{12}/.test(stampText), stampText.replace(/\n/g, " | "));
+check("stamp shows canonical name and hash", /1234567890123456789-0001/.test(stampText) && /sha256 [0-9a-f]{64}/.test(stampText), stampText.replace(/\n/g, " | "));
 await tab.screenshot({ path: join(out, "03-stamp.png") });
 await panel.getByRole("button", { name: "Kapat", exact: true }).click();
 
@@ -198,7 +196,7 @@ await panel.getByRole("button", { name: "Kapat", exact: true }).click();
 await tab.locator("#p2 nit-strip button", { hasText: "Yakala" }).click();
 await panel.locator("#nit-category").waitFor();
 check("quote detected as inline edge", await panel.getByText("@kaynakhesap").isVisible());
-await panel.locator("#nit-category").selectOption("agenda");
+await choose("agenda");
 await panel.locator('label[for="nit-code-H8"]').click();
 await tab.keyboard.press("Control+Enter");
 await panel.getByText("Kanıt kaydedildi").waitFor({ timeout: 15000 });
@@ -229,7 +227,7 @@ await tab.keyboard.type("ltn yazarken");
 check("typing in the panel reaches no page shortcut", (await tab.evaluate(() => window.xKeys.length)) === 0);
 check("the note holds what was typed", (await panel.locator("#nit-note").inputValue()) === "ltn yazarken");
 check("shortened post text is pointed out", await panel.getByText("X bu metni kısaltmış").isVisible());
-check("no sideways scroll in the panel", await panel.locator(".body").evaluate((el) => el.scrollWidth <= el.clientWidth));
+check("no sideways scroll in the panel", await panel.locator(".panel, .body").evaluateAll((all) => all.every((el) => el.scrollWidth <= el.clientWidth)));
 
 // --- drafts and focus ------------------------------------------------------------------
 await tab.keyboard.press("Escape");
@@ -276,6 +274,7 @@ check("the manual mention is what was saved", await panel.getByText("@ornekhaber
 await tab.keyboard.press("Escape");
 
 // --- sticky header over the post ------------------------------------------------------------
+await tab.evaluate(() => (document.querySelector("header").style.background = "#ffd400"));
 await strip("p5", "Yakala").click();
 await fill("news", "H1");
 await tab.evaluate(() => window.scrollTo(0, window.scrollY + document.querySelector("#p5").getBoundingClientRect().top - 10));
@@ -294,7 +293,8 @@ if (dataDir) {
 await tab.keyboard.press("Escape");
 
 // --- the row now shows another post -----------------------------------------------------------
-const before = (await post("/api/exports/manifest")).entries.length;
+const records = async () => new Set((await post("/api/exports/manifest")).entries.map((e) => e.evidence_id)).size;
+const before = await records();
 await strip("p5", "Yakala").click();
 await fill("news", "H1");
 await tab.evaluate(() => {
@@ -303,6 +303,13 @@ await tab.evaluate(() => {
 await tab.keyboard.press("Control+Enter");
 await alertText("Gönderi artık sayfada değil");
 await shot("08-post-gone");
+check("a lost post leaves no record", (await records()) === before);
+await tab.evaluate(() => {
+  for (const a of document.querySelectorAll("#p5 a[href*='/status/']")) a.setAttribute("href", "/ornekhaber/status/1811111111111111155");
+});
+await panel.getByRole("button", { name: "Yeniden dene" }).click();
+await panel.getByText("Kanıt kaydedildi").waitFor({ timeout: 15000 });
+check("once the post is back, one click saves it", (await records()) === before + 1);
 await tab.keyboard.press("Escape");
 
 // --- another tab in front -----------------------------------------------------------------------
@@ -315,7 +322,7 @@ await panel.locator(".foot .primary").evaluate((button) => button.click());
 await alertText("başka bir sekmeye geçildi");
 await other.close();
 await tab.bringToFront();
-check("neither failure left a record", (await post("/api/exports/manifest")).entries.length === before);
+check("a tab in front leaves no record", (await records()) === before + 1);
 await tab.keyboard.press("Escape");
 
 // --- a page that never stands still ---------------------------------------------------------------
@@ -331,15 +338,200 @@ await tab.keyboard.press("Escape");
 // --- X redraws a row ---------------------------------------------------------------------------
 await tab.evaluate(() => document.querySelector("#p2 nit-strip").remove());
 await tab.waitForSelector("#p2 nit-strip", { timeout: 5000 });
-const gap = await tab.evaluate(() => {
-  const s = document.querySelector("#p4 nit-strip").getBoundingClientRect(), a = document.querySelector("#p4 .actions").getBoundingClientRect();
-  return a.left - s.right;
+/** Every word, picture and control of a post that one of our buttons touches. */
+const covered = () => tab.evaluate(() => {
+  const hits = [];
+  for (const article of document.querySelectorAll("article")) {
+    const ours = article.querySelector("nit-strip"), a = article.getBoundingClientRect();
+    const buttons = [...ours.shadowRoot.querySelectorAll("button")].map((b) => b.getBoundingClientRect());
+    for (const b of buttons) if (b.left < a.left || b.right > a.right || b.top < a.top || b.bottom > a.bottom) hits.push(`${article.id}: outside the post`);
+    const rects = [...article.querySelectorAll("button, svg, .avatar, .quote")].map((el) => [el.className || el.tagName, el.getBoundingClientRect()]);
+    const walk = document.createTreeWalker(article, NodeFilter.SHOW_TEXT), range = document.createRange();
+    while (walk.nextNode()) if (walk.currentNode.nodeValue.trim()) {
+      range.selectNodeContents(walk.currentNode);
+      for (const r of range.getClientRects()) rects.push([walk.currentNode.nodeValue.trim().slice(0, 20), r]);
+    }
+    for (const b of buttons) for (const [name, r] of rects)
+      if (r.width && b.left < r.right && r.left < b.right && b.top < r.bottom && r.top < b.bottom) hits.push(`${article.id}: ${name}`);
+  }
+  return [...new Set(hits)].join(" | ");
 });
-check("our buttons do not cover the post's own", gap >= 0, `${gap}px apart`);
+for (const [width, height] of [[1280, 800], [1024, 768], [390, 844], [320, 640]]) {
+  await tab.setViewportSize({ width, height });
+  await tab.waitForTimeout(400);
+  const hits = await covered();
+  check(`our buttons cover nothing of any post at ${width}`, hits === "", hits);
+}
+await tab.setViewportSize({ width: 1280, height: 800 });
+await tab.waitForTimeout(300);
+
+// --- keys -------------------------------------------------------------------------------------------
+await strip("p1", "Yakala").click();
+await panel.locator("#nit-note").waitFor();
+await tab.evaluate(() => (window.xKeys = []));
+await tab.keyboard.press("1");
+await tab.keyboard.press("q");
+await tab.keyboard.press("n");
+check("a letter presses its code", (await codesPressed()) === "H1,E1");
+await tab.keyboard.press("1");
+check("the same key takes it back", (await codesPressed()) === "E1");
+await tab.keyboard.press("Alt+2");
+await tab.keyboard.press("Shift+2");
+await tab.keyboard.press("Meta+2");
+for (const init of [{ repeat: true }, { isComposing: true }, { modifierAltGraph: true }, { ctrlKey: true }])
+  await tab.evaluate((i) => document.activeElement.shadowRoot.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "2", code: "Digit2", bubbles: true, composed: true, cancelable: true, ...i })), init);
+check("held keys, AltGr, shortcuts and composing press nothing", (await codesPressed()) === "E1");
+await tab.evaluate(() => document.querySelector("nit-panel").shadowRoot.activeElement.blur());
+await tab.keyboard.press("l");
+await tab.keyboard.press("3");
+check("with the focus on the page X still hears nothing, and codes work", (await tab.evaluate(() => window.xKeys.length)) === 0 && (await codesPressed()) === "H3,E1");
+await tab.keyboard.press("Tab");
+check("Tab comes back into the panel", await tab.evaluate(() => document.activeElement?.tagName === "NIT-PANEL"));
+await panel.locator("#nit-note").click();
+await tab.keyboard.type("12qaz");
+check("in the note letters are letters", (await codesPressed()) === "H3,E1" && (await panel.locator("#nit-note").inputValue()) === "12qaz");
+await panel.locator("#nit-code-H5").focus();
+await tab.keyboard.press("Space");
+check("space presses the focused key", (await codesPressed()) === "H3,H5,E1");
+await panel.locator("#nit-cat-agenda").focus();
+await tab.keyboard.press("ArrowRight");
+check("arrows move through the categories", (await panel.locator("#nit-category input:checked").getAttribute("value")) !== "agenda");
+check("the tape names what was seen in the post, not the account", /^Bu gönderide gözlenen/.test(await panel.locator(".strip").innerText()) && !(await panel.locator(".strip").innerText()).includes("ornekhaber"));
+await tab.evaluate(() => { const i = document.createElement("input"); i.id = "page-input"; document.body.prepend(i); i.focus(); });
+await tab.keyboard.type("2w");
+check("writing in the page itself stays writing", (await tab.locator("#page-input").inputValue()) === "2w" && (await codesPressed()) === "H3,H5,E1");
+await tab.evaluate(() => document.querySelector("#page-input").remove());
+await panel.getByRole("button", { name: "Paneli kapat" }).click();
+await strip("p1", "Yakala").click();
+await panel.getByRole("button", { name: "Temizle" }).click();
+check("clearing empties the keys too", (await codesPressed()) === "");
+
+// --- theme while open, and what the CSP leaves us --------------------------------------------------------
+const shownTheme = () => tab.evaluate(() => [document.querySelector("nit-panel").dataset.theme, document.querySelector("nit-strip").dataset.theme].join());
+for (const theme of ["dim", "black", "light"]) {
+  await setTheme(theme);
+  await tab.waitForTimeout(60);
+  check(`the open panel and the buttons follow the ${theme} theme`, (await shownTheme()) === `${theme},${theme}`);
+}
+check("the page's CSP is in force", await tab.evaluate((url) => fetch(url).then(() => false, () => true), `${backend}/healthz`));
+check("our typefaces load under it", await tab.evaluate(async () => { await document.fonts.ready; return [...document.fonts].filter((f) => f.family.replaceAll('"', "").startsWith("NIT") && f.status === "loaded").length === 4; }));
+
+// --- the post stays in sight ------------------------------------------------------------------------------
+await tab.keyboard.press("Escape");
+await tab.evaluate(() => window.scrollTo(0, 0));
+const whereIs = (id) => tab.evaluate((key) => {
+  const r = document.querySelector(`#${key}`).getBoundingClientRect(), p = document.querySelector("nit-panel")?.shadowRoot.querySelector(".panel").getBoundingClientRect();
+  return { top: r.top, bottom: r.bottom, panel: p?.top ?? innerHeight, scroll: scrollY };
+}, id);
+await strip("p1", "Yakala").click();
+await panel.locator("#nit-note").waitFor();
+await tab.waitForTimeout(700);
+const clear = await whereIs("p1");
+check("a post the panel does not cover stays where it is", clear.scroll === 0 && clear.bottom <= clear.panel, JSON.stringify(clear));
+await tab.keyboard.press("Escape");
+await tab.emulateMedia({ reducedMotion: "reduce" });
+await tab.evaluate(() => window.scrollTo(0, window.scrollY + document.querySelector("#p2").getBoundingClientRect().bottom - innerHeight));
+await strip("p2", "Yakala").click();
+await panel.locator("#nit-note").waitFor();
+await tab.waitForTimeout(100);
+const moved = await whereIs("p2");
+check("a post under the panel is moved clear of it, at once with reduced motion", moved.bottom <= moved.panel && moved.top >= 53, JSON.stringify(moved));
+check("reduced motion leaves no transition in the panel", await panel.locator(".key").first().evaluate((el) => getComputedStyle(el).transitionDuration === "0s"));
+await tab.emulateMedia({ reducedMotion: null });
+await tab.keyboard.press("Escape");
+
+// --- an unfinished edge comes back ---------------------------------------------------------------------------
+await strip("p2", "Kenar").click();
+await panel.locator("#nit-mention").fill("yarim_kalan");
+await panel.locator("#nit-edge-note").fill("kenar notu");
+await panel.locator("#nit-tgt").fill("777");
+await tab.keyboard.press("Escape");
+await strip("p2", "Kenar").click();
+check("an unfinished edge comes back for the same post",
+  (await panel.locator("#nit-mention").inputValue()) === "yarim_kalan" && (await panel.locator("#nit-edge-note").inputValue()) === "kenar notu" &&
+  (await panel.locator("#nit-tgt").inputValue()) === "777" && (await panel.locator("#nit-e-manual").isChecked()));
+await panel.getByRole("button", { name: "Temizle" }).click();
+check("and can be cleared", (await panel.locator("#nit-mention").inputValue()) === "" && (await panel.locator("#nit-e-0").isChecked()));
+await tab.keyboard.press("Escape");
+
+// --- answers that get lost or are bad news ---------------------------------------------------------------------
+if (args.front) {
+  const was = await records();
+  await strip("p4", "Yakala").click();
+  await fill("news", "H6");
+  trick = { method: "POST", path: "/api/captures", lose: true };
+  await tab.keyboard.press("Control+Enter");
+  await alertText("aynı kayıt döner");
+  await shot("09-answer-lost");
+  check("the backend had written it all the same", (await records()) === was + 1);
+  await panel.getByRole("button", { name: "Yeniden dene" }).click();
+  await panel.getByText("ikinci bir kayıt açılmadı").waitFor({ timeout: 15000 });
+  check("the retry brings back that record, not a second one", (await records()) === was + 1);
+  await tab.keyboard.press("Escape");
+  await strip("p4", "Yakala").click();
+  await fill("news", "H6");
+  for (const [status, detail, title] of [[500, "Diskte yer kalmadı.", "Kayıt tamamlanamadı"], [422, [{ loc: ["body", "note"], msg: "çok uzun" }], "Kayıt reddedildi"]]) {
+    trick = { method: "POST", path: "/api/captures", answer: { status, body: { detail } } };
+    await panel.locator(".foot .primary").click();
+    await alertText(title);
+    check(`HTTP ${status} is said in words, with a retry`, await panel.getByRole("button", { name: "Yeniden dene" }).isVisible(), (await panel.locator(".reason").innerText()));
+  }
+  check("and the form is still filled", (await codesPressed()) === "H6");
+  await tab.keyboard.press("Escape");
+  await strip("p4", "Yakala").click();
+  await panel.getByRole("button", { name: "Temizle" }).click();
+  await tab.keyboard.press("Escape");
+}
+
+// --- a post from the future: this computer's clock is behind -------------------------------------------------------
+await tab.evaluate(() => document.querySelector("#p6 time").setAttribute("datetime", "2099-01-01T00:00:00.000Z"));
+await strip("p6", "Yakala").click();
+await fill("viral", "I1");
+await tab.keyboard.press("Control+Enter");
+await panel.getByText("Kanıt kaydedildi").waitFor({ timeout: 15000 });
+check("a clock that is behind is pointed out", await panel.getByText("saati gönderinin zamanından geride").isVisible());
+await tab.keyboard.press("Escape");
+await tab.evaluate(() => document.querySelector("#p6 time").setAttribute("datetime", "2026-07-19T09:30:00.000Z"));
+
+// --- pixel by pixel: nothing of ours is in the evidence ------------------------------------------------------------
+if (dataDir) {
+  // One post per place the buttons can take, one per theme.
+  for (const [id, theme, width] of [["p2", "light", 1280], ["p3", "dim", 1280], ["p6", "black", 390], ["p6", "light", 1280]]) {
+    await tab.setViewportSize({ width, height: 800 });
+    await setTheme(theme);
+    await tab.waitForTimeout(350);
+    const shape = await tab.locator(`#${id} nit-strip`).getAttribute("data-shape");
+    await strip(id, "Yakala").click();
+    await fill("news", "H2");
+    if (id === "p3") await panel.locator("#nit-restid").fill("555");
+    await tab.mouse.move(2, 2);
+    await tab.keyboard.press("Control+Enter");
+    await panel.getByText("Kanıt kaydedildi").waitFor({ timeout: 15000 });
+    const name = (await panel.locator(".stamp .mono").first().innerText()).trim();
+    const withLabel = readPng(await tab.screenshot());
+    await oursHidden(true);
+    await tab.waitForTimeout(120);
+    const clean = readPng(await tab.screenshot());
+    const box = await placeOf(id);
+    await oursHidden(false);
+    const entries = (await post("/api/exports/manifest")).entries;
+    const { evidence_id } = entries.find((e) => e.role === "primary" && e.path.endsWith(`/${name}.png`));
+    const image = (role) => readPng(readFileSync(join(dataDir, entries.find((e) => e.evidence_id === evidence_id && e.role === role).path)));
+    const images = { crop: image("primary"), viewport: image("viewport") };
+    const inCrop = pieceOf(clean, images.crop, box);
+    check(`${id} (${shape}, ${theme}, ${width}): the crop is the bare post, pixel by pixel`, differing(images.crop, inCrop) === 0, `${images.crop.width}×${images.crop.height}, ${differing(images.crop, inCrop)} differ`);
+    check(`${id} (${shape}, ${theme}, ${width}): the full picture is the bare page`, differing(images.viewport, clean) === 0, `${images.viewport.width}×${images.viewport.height}, ${differing(images.viewport, clean)} differ`);
+    check("the comparison sees our panel when it is there", differing(withLabel, clean) > 1000, `${differing(withLabel, clean)} differ`);
+    await tab.keyboard.press("Escape");
+  }
+  await tab.setViewportSize({ width: 1280, height: 800 });
+  await setTheme("light");
+  await tab.waitForTimeout(350);
+}
 
 // --- themes and widths, for the eye --------------------------------------------------------------
-for (const theme of ["light", "dim", "dark"]) {
-  await tab.evaluate((t) => (document.documentElement.className = t), theme);
+for (const theme of ["light", "dim", "black"]) {
+  await setTheme(theme);
   await tab.evaluate(() => window.scrollTo(0, 0));
   await shot(`10-strips-${theme}`);
   await strip("p1", "Yakala").click();
@@ -354,7 +546,7 @@ await strip("p4", "Yakala").click();
 await panel.locator("#nit-category").waitFor();
 await panel.locator(".foot .primary").click();
 await alertText("Bir kategori seçin");
-check("the first missing field has the focus", await tab.evaluate(() => document.querySelector("nit-panel").shadowRoot.activeElement?.id === "nit-category"));
+check("the first missing field has the focus", await tab.evaluate(() => document.querySelector("nit-panel").shadowRoot.activeElement?.name === "nit-category"));
 await shot("13-narrow-problems");
 await tab.keyboard.press("Escape");
 await tab.setViewportSize({ width: 1280, height: 800 });
@@ -388,13 +580,28 @@ if (dataDir) {
   const crop = readPng(primary);
   const rect = await tab.evaluate(() => { const r = document.querySelector("#p1").getBoundingClientRect(); return { w: r.width, h: r.height }; });
   check("crop size = post size × dpr", Math.abs(crop.width - Math.round(rect.w)) <= 1 && Math.abs(crop.height - Math.round(rect.h)) <= 1, `${crop.width}×${crop.height} vs ${rect.w}×${rect.h}`);
-  let dark = 0;
-  for (let y = 0; y < crop.height; y++) for (let x = 0; x < crop.width; x++) {
-    const [r, g, b] = crop.at(x, y);
-    if (r < 40 && g < 40 && b < 45) dark++;
-  }
-  check("no panel or button pixels in the crop", dark === 0, `${dark} dark pixels`);
+  await setTheme("light"); // as it was when this was captured
+  await tab.evaluate(() => window.scrollTo(0, 0));
+  await oursHidden(true);
+  await tab.waitForTimeout(150);
+  const ours = differing(crop, pieceOf(readPng(await tab.screenshot()), crop, await placeOf("p1")));
+  await oursHidden(false);
+  check("no panel or button pixels in the crop", ours === 0, `${ours} pixels differ from the bare post`);
   writeFileSync(join(out, "crop-p1.png"), primary);
+}
+
+// --- the extension is updated under an open page --------------------------------------
+const noise = consoleErrors.filter((text) => !text.includes("Content Security Policy") && !text.includes("Failed to fetch"));
+check("no errors in the console", noise.length === 0, noise.join(" | "));
+const worker = ctx.serviceWorkers()[0];
+if (worker) {
+  await worker.evaluate(() => chrome.runtime.reload()).catch(() => {});
+  await tab.waitForTimeout(1500);
+  await strip("p2", "Kenar").click();
+  await tab.keyboard.press("Control+Enter");
+  await alertText("Sayfanın yenilenmesi gerekiyor");
+  await shot("15-extension-updated");
+  check("an updated extension asks for a reload of the page", await panel.getByRole("button", { name: "Sayfayı yenile" }).isVisible());
 }
 
 await ctx.close();

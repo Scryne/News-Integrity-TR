@@ -22,18 +22,21 @@ const python =
   [join(backendDir, ".venv/Scripts/python.exe"), join(backendDir, ".venv/bin/python")].find(existsSync) ??
   "python";
 
-const port = await new Promise((resolve, reject) => {
+const freePort = () => new Promise((resolve, reject) => {
   const server = createServer().on("error", reject);
   server.listen(0, "127.0.0.1", () => {
     const { port } = server.address();
     server.close(() => resolve(port));
   });
 });
+const port = await freePort();
+// The extension talks to this one; e2e.mjs passes it on and can lose an answer on the way.
+const front = await freePort();
 const backend = `http://127.0.0.1:${port}`;
 const data = mkdtempSync(join(tmpdir(), "nit-e2e-"));
 
 const built = spawnSync(process.execPath, [join(root, "scripts/build.mjs"), "--out", "e2e-dist"], {
-  env: { ...process.env, NIT_BACKEND: backend },
+  env: { ...process.env, NIT_BACKEND: `http://127.0.0.1:${front}` },
   stdio: "inherit",
 });
 if (built.status !== 0) process.exit(built.status ?? 1);
@@ -63,7 +66,7 @@ const test = spawn(
   process.execPath,
   [
     join(root, "scripts/e2e.mjs"), "--backend", backend, "--data", data, "--dist", join(root, "e2e-dist"),
-    "--down-first", "1", "--managed", "1", ...process.argv.slice(2),
+    "--front", String(front), "--down-first", "1", "--managed", "1", ...process.argv.slice(2),
   ],
   { stdio: ["ignore", "pipe", "inherit"] },
 );

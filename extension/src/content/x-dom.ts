@@ -30,6 +30,7 @@ const SEL = {
   showMore: '[data-testid="tweet-text-show-more-link"]',
   socialContext: '[data-testid="socialContext"]',
   followAnchor: '[data-testid$="follow"]',
+  avatar: '[data-testid="Tweet-User-Avatar"]',
   hoverCard: '[data-testid="HoverCard"]',
   statusLink: 'a[href*="/status/"]',
 } as const;
@@ -322,6 +323,36 @@ export function headerActionsLeft(article: Element): number | null {
     .filter((r) => r.width > 0 && r.top < box.top + 48 && r.left > box.left + box.width * 0.4)
     .map((r) => r.left);
   return lefts.length ? Math.min(...lefts) : null;
+}
+
+/**
+ * What our buttons must not cover: every word, picture and control of the post.
+ * `ours` is left out; the author's picture comes back apart, because the column
+ * under it is free.
+ */
+export function layoutOf(article: Element, ours: Element | null): { avatar: DOMRect | null; taken: DOMRect[] } {
+  const box = article.getBoundingClientRect();
+  const visible = (r: DOMRect) => r.width > 0 && r.height > 0;
+  const picture =
+    article.querySelector(SEL.avatar) ??
+    // Without X's own mark: a small square picture at the start of the row.
+    Array.from(article.querySelectorAll("img")).find((img) => {
+      const r = img.getBoundingClientRect();
+      return r.width >= 32 && r.width <= 56 && Math.abs(r.width - r.height) < 2 && r.left - box.left < 32;
+    });
+  const avatar = picture?.getBoundingClientRect() ?? null;
+  const taken: DOMRect[] = [];
+  const texts = document.createTreeWalker(article, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+    if (!node.nodeValue?.trim() || ours?.contains(node)) continue;
+    range.selectNodeContents(node);
+    taken.push(...Array.from(range.getClientRects()).filter(visible));
+  }
+  for (const el of article.querySelectorAll('img, video, svg, button, [role="button"], div[role="link"]')) {
+    if (!ours?.contains(el)) taken.push(el.getBoundingClientRect());
+  }
+  return { avatar: avatar && visible(avatar) ? avatar : null, taken: taken.filter(visible) };
 }
 
 /** Everything the overlay needs, read when the user clicks. */

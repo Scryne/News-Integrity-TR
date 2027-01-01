@@ -8,24 +8,43 @@
  */
 
 import type { ProbeResponse, TabRequest } from "../shared/messages";
-import { h } from "./dom";
-import { openCaptureOverlay, openEdgeOverlay, shotDone, type CaptureHooks } from "./overlay";
-import { bringIntoView, measure } from "./viewport";
-import { extractPermalink, extractPost, findArticles, headerActionsLeft } from "./x-dom";
+import { h, icon } from "./dom";
+import { loadFonts } from "./fonts";
+import { openCaptureOverlay, openEdgeOverlay, setPanelTheme, shotDone, type CaptureHooks, type PostHooks } from "./overlay";
+import { findSpot } from "./placement";
+import { watchTheme, type Theme } from "./theme";
+import { bringIntoView, keepClear, measure } from "./viewport";
+import { extractPermalink, extractPost, findArticles, headerActionsLeft, layoutOf } from "./x-dom";
 
 const STRIP = "nit-strip";
 const STRIP_CSS = `
-:host { all: initial; position: absolute; top: 8px; right: 48px; z-index: 3; }
-.strip { display: flex; gap: 4px; opacity: .82; transition: opacity .12s; }
-.strip:hover, .strip:focus-within { opacity: 1; }
-button {
-  font: 600 11px/1 system-ui, "Segoe UI", Roboto, sans-serif; letter-spacing: .01em;
-  height: 24px; padding: 0 8px; border-radius: 6px; cursor: pointer;
-  color: #ECEEF2; background: #14161B; border: 1px solid #3A3F4B;
+:host {
+  all: initial; position: absolute; z-index: 1; display: block;
+  --face: #FBFDFE; --face-low: #E3EBF1; --ink: #16232E; --edge: #8195A5; --rim: #C2CFD9; --focus: #2F3AA8;
 }
-button:hover { border-color: #E0694F; }
-button:focus-visible { outline: 2px solid #E0694F; outline-offset: 2px; }
-@media (prefers-reduced-motion: reduce) { .strip { transition: none; } }
+:host([data-theme="dim"]), :host([data-theme="black"]) {
+  --face: #50626F; --face-low: #435461; --ink: #F2F7FA; --edge: #0E161C; --rim: #5E7180; --focus: #FFFFFF;
+}
+:host([data-shape="own"]) { position: relative; padding: 6px 0 9px; }
+.strip { display: flex; gap: 4px; }
+:host([data-shape="stack"]) .strip { flex-direction: column; }
+button {
+  all: unset; box-sizing: border-box; cursor: pointer; display: grid; place-items: center;
+  height: 24px; width: 52px; border-radius: 6px;
+  font: 600 12px/1 "NIT Sans", "Segoe UI", system-ui, sans-serif; color: var(--ink);
+  background: linear-gradient(var(--face), var(--face-low));
+  box-shadow: inset 0 0 0 1px var(--rim), 0 2px 0 var(--edge);
+  transition: transform 70ms ease-out, box-shadow 70ms ease-out;
+}
+button:active { transform: translateY(2px); box-shadow: inset 0 0 0 1px var(--rim), 0 0 0 var(--edge); }
+button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.icon { display: none; width: 16px; height: 16px; }
+:host([data-shape="pair"]) button { width: 24px; }
+:host([data-shape="pair"]) .icon { display: block; }
+:host([data-shape="pair"]) .name { position: absolute; clip-path: inset(50%); }
+@media (hover: hover) { button:hover { background: var(--face); } }
+@media (forced-colors: active) { button { border: 1px solid ButtonText; } }
+@media (prefers-reduced-motion: reduce) { button { transition: none; } }
 `;
 
 type Action = "capture" | "edge";
@@ -56,16 +75,30 @@ class PostRef {
   }
 }
 
+let theme: Theme = "light";
+
 /** The post being photographed right now; the worker asks where it is. */
 let subject: PostRef | null = null;
 
+/** Taken out of the layout, not only out of sight: a row our buttons added must not be in the evidence. */
 function showStrips(visible: boolean): void {
-  for (const strip of document.querySelectorAll<HTMLElement>(STRIP)) strip.style.visibility = visible ? "" : "hidden";
+  for (const strip of document.querySelectorAll<HTMLElement>(STRIP)) strip.style.display = visible ? "" : "none";
+}
+
+function postHooks(ref: PostRef, action: Action): PostHooks {
+  return {
+    opener: () => ref.button(action),
+    article: () => ref.current(),
+    keepClear(panelTop) {
+      const article = ref.current();
+      if (article) keepClear(article, panelTop);
+    },
+  };
 }
 
 function captureHooks(ref: PostRef): CaptureHooks {
   return {
-    opener: () => ref.button("capture"),
+    ...postHooks(ref, "capture"),
     async prepare() {
       const article = ref.current();
       if (!article) return null;
@@ -109,13 +142,15 @@ function buildStrip(article: Element): HTMLElement {
           event.stopPropagation();
           const ref = new PostRef(article);
           if (action === "capture") openCaptureOverlay(extractPost(article), captureHooks(ref));
-          else openEdgeOverlay(extractPost(article), { opener: () => ref.button("edge") });
+          else openEdgeOverlay(extractPost(article), postHooks(ref, "edge"));
         },
       },
-      label,
+      icon(action),
+      h("span", { class: "name" }, label),
     );
   const host = document.createElement(STRIP);
   host.lang = "tr";
+  host.dataset.theme = theme;
   host.attachShadow({ mode: "open" }).append(
     h("style", {}, STRIP_CSS),
     h(
@@ -132,19 +167,25 @@ function buildStrip(article: Element): HTMLElement {
 function decorate(article: HTMLElement): void {
   if (stripOf(article)) return;
   if (getComputedStyle(article).position === "static") article.style.position = "relative";
-  article.prepend(buildStrip(article));
+  article.append(buildStrip(article));
 }
 
-/** Beside X's own buttons, never on them. All reads first, then all writes. */
+/** Free space first, never on the post's words or X's own buttons. All reads, then all writes. */
 function place(articles: Element[]): void {
-  const moves = articles.map((article) => {
-    const box = article.getBoundingClientRect();
+  const spots = articles.map((article) => {
     const strip = stripOf(article);
-    const left = headerActionsLeft(article);
-    const right = left === null ? 12 : box.right - left + 8;
-    return { strip, right: Math.max(8, Math.min(right, box.width - (strip?.offsetWidth ?? 0) - 8)) };
+    const { avatar, taken } = layoutOf(article, strip);
+    const { left, top, right, bottom } = article.getBoundingClientRect();
+    // Without the row we may have added, or the answer would depend on itself.
+    const added = strip?.dataset.shape === "own" ? strip.offsetHeight : 0;
+    return { strip, spot: findSpot({ left, top, right, bottom: bottom - added }, avatar, headerActionsLeft(article), taken) };
   });
-  for (const { strip, right } of moves) if (strip) strip.style.right = `${Math.round(right)}px`;
+  for (const { strip, spot } of spots) {
+    if (!strip) continue;
+    strip.dataset.shape = spot.shape;
+    strip.style.left = spot.shape === "own" ? "" : `${spot.left}px`;
+    strip.style.top = spot.shape === "own" ? "" : `${spot.top}px`;
+  }
 }
 
 let scheduled = false;
@@ -164,4 +205,10 @@ function schedule(): void {
 
 new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true });
 window.addEventListener("resize", schedule);
+loadFonts();
+watchTheme((now) => {
+  theme = now;
+  setPanelTheme(now);
+  for (const strip of document.querySelectorAll<HTMLElement>(STRIP)) strip.dataset.theme = now;
+});
 scan();

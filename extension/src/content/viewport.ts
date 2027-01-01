@@ -96,6 +96,36 @@ export async function bringIntoView(post: Element): Promise<void> {
   await settled(post, 800);
 }
 
+/** How far down the page's own sticky header reaches over the post's column. */
+function headerBottom(post: Element): number {
+  const r = post.getBoundingClientRect();
+  let y = 0;
+  while (y < window.innerHeight / 3 && coveredBySticky(post, r.left + r.width / 2, y)) y += STEP;
+  return y;
+}
+
+function coveredBySticky(post: Element, x: number, y: number): boolean {
+  for (let el = document.elementsFromPoint(x, y).find((e) => e.localName !== "nit-panel") ?? null; el; el = el.parentElement) {
+    if (el.contains(post)) return false;
+    if (["sticky", "fixed"].includes(getComputedStyle(el).position)) return true;
+  }
+  return false;
+}
+
+/**
+ * Moves the post out from under the panel, and only then: a post the panel does
+ * not touch stays where it is. The start of a tall post wins over its end.
+ */
+export function keepClear(post: Element, panelTop: number): void {
+  const gap = 12;
+  const r = post.getBoundingClientRect();
+  if (r.bottom <= panelTop - gap || r.top >= window.innerHeight) return;
+  const by = Math.min(r.bottom - (panelTop - gap), r.top - headerBottom(post) - gap / 2);
+  if (by <= 0) return;
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  window.scrollBy({ top: by, behavior: calm ? "instant" : "smooth" });
+}
+
 export function measure(post: Element): ShotState {
   const r = post.getBoundingClientRect();
   // A pinch-zoomed page shows part of the layout viewport; report what is really

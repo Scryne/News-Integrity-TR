@@ -31,13 +31,15 @@ await build({
   format: "iife",
   target: "chrome116",
   charset: "utf8",
+  loader: { ".woff2": "binary" },
   legalComments: "none",
   define: { __NIT_BACKEND__: JSON.stringify(backend) },
   logLevel: "info",
 });
 copyFileSync(join(root, "static/manifest.json"), join(dist, "manifest.json"));
+copyFileSync(join(root, "src/assets/fonts/OFL.txt"), join(dist, "FONTS-OFL.txt"));
 
-// Icon: a seal ring in the accent colour on the panel surface (DESIGN.md signature).
+// Icon: one key of the panel, carrying a printed label between two crop marks (DESIGN.md).
 function crc32(buf) {
   let c, crc = 0xffffffff;
   for (let n = 0; n < buf.length; n++) {
@@ -53,21 +55,30 @@ function chunk(type, data) {
   const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td));
   return Buffer.concat([len, td, crc]);
 }
+const FACE = [29, 50, 68], EDGE = [7, 16, 25], LABEL = [255, 254, 248];
+/** x0, y0, x1, y1 on a 256 grid: the label, then the two corners. */
+const PRINT = [[84, 84, 172, 148], [48, 48, 104, 72], [48, 48, 72, 104], [152, 160, 208, 184], [184, 128, 208, 184]];
+function rounded(x, y, top, bottom) {
+  const r = 48, cx = Math.min(Math.max(x, 8 + r), 248 - r), cy = Math.min(Math.max(y, top + r), bottom - r);
+  return Math.hypot(x - cx, y - cy) <= r;
+}
+function inkAt(x, y) {
+  if (PRINT.some(([x0, y0, x1, y1]) => x >= x0 && x < x1 && y >= y0 && y < y1)) return LABEL;
+  if (rounded(x, y, 8, 224)) return FACE;
+  return rounded(x, y, 24, 248) ? EDGE : null;
+}
 function icon(size) {
-  const surface = [20, 22, 27], accent = [224, 105, 79];
-  const rows = [];
-  const c = (size - 1) / 2, outer = size * 0.46, ring = size * 0.1, dot = size * 0.13, corner = size * 0.22;
+  const rows = [], n = 8; // samples per side of a pixel
   for (let y = 0; y < size; y++) {
     const row = [0];
     for (let x = 0; x < size; x++) {
-      // rounded-square tile
-      const dx = Math.max(Math.abs(x - c) - (c - corner), 0), dy = Math.max(Math.abs(y - c) - (c - corner), 0);
-      const inTile = Math.hypot(dx, dy) <= corner + 0.5;
-      const d = Math.hypot(x - c, y - c);
-      const onRing = d <= outer * 0.82 && d >= outer * 0.82 - ring;
-      const onDot = d <= dot;
-      const rgb = onRing || onDot ? accent : surface;
-      row.push(...rgb, inTile ? 255 : 0);
+      const sum = [0, 0, 0];
+      let hit = 0;
+      for (let i = 0; i < n * n; i++) {
+        const ink = inkAt(((x + ((i % n) + 0.5) / n) * 256) / size, ((y + (Math.floor(i / n) + 0.5) / n) * 256) / size);
+        if (ink) { hit++; ink.forEach((v, c) => (sum[c] += v)); }
+      }
+      row.push(...sum.map((v) => (hit ? Math.round(v / hit) : 0)), Math.round((hit / (n * n)) * 255));
     }
     rows.push(Buffer.from(row));
   }

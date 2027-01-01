@@ -1,111 +1,170 @@
 ---
 version: alpha
-name: News Integrity TR — kanıt yakalama katmanı
-description: X'in üstünde açılan, araştırmacının bir gönderiyi saniyeler içinde kodlayıp doğrulanabilir kanıt olarak kaydettiği koyu, sakin bir ölçüm paneli; tek vurgu mühür kırmızısı.
+name: News Integrity TR — Etiket makinesi
+description: X'in üstünde açılan kodlama klavyesi. Her kod bir tuş, her kayıt makinenin bastığı bir etiket.
 colors:
-  surface: "#14161B"
-  raised: "#1C1F26"
-  sunken: "#0F1115"
-  border: "#2A2E37"
-  border-strong: "#3A3F4B"
-  text-primary: "#ECEEF2"
-  text-secondary: "#A9AFBC"
-  text-tertiary: "#858C9B"
-  accent: "#E0694F"
-  accent-hover: "#EB7D64"
-  accent-ink: "#1B0E0A"
-  accent-soft: "#3A211B"
-  success: "#3FB37F"
-  warning: "#E3A63A"
-  danger: "#F0645A"
+  body: "#C3D0DB"
+  body-low: "#AEBECB"
+  rim: "#DCE5EC"
+  groove: "#6E8394"
+  well: "#D0DBE4"
+  key: "#FBFDFE"
+  key-low: "#E6EDF2"
+  key-edge: "#8195A5"
+  ink: "#16232E"
+  soft: "#33475A"
+  tape: "#FFFEF8"
+  tape-ink: "#171B1F"
+  tape-soft: "#4A5156"
+  tape-line: "#C9C7BA"
+  axis-0: "#3B45B5"
+  axis-1: "#94480A"
+  axis-2: "#0B635C"
+  axis-3: "#86327F"
+  axis-k: "#2C3E4E"
+  on-axis: "#FFFFFF"
+  enter: "#1D3244"
+  enter-low: "#14242F"
+  enter-edge: "#071019"
+  enter-ink: "#FFFFFF"
+  note: "#FFE9CC"
+  note-ink: "#5C2E00"
+  focus: "#16232E"
+  mark: "#16232E"
+  mark-halo: "#FFFFFF"
 typography:
-  ui:
-    fontFamily: system-ui, "Segoe UI", Roboto, sans-serif
+  body:
+    fontFamily: Atkinson Hyperlegible Next
     fontSize: 13px
-  title:
-    fontFamily: system-ui, "Segoe UI", Roboto, sans-serif
+    lineHeight: 1.35
+    fontWeight: 450
+  key-name:
+    fontFamily: Atkinson Hyperlegible Next
+    fontSize: 12.5px
+    lineHeight: 1.16
+    fontWeight: 530
+  key-letter:
+    fontFamily: Atkinson Hyperlegible Mono
     fontSize: 15px
-    fontWeight: 600
-  mono:
-    fontFamily: ui-monospace, "Cascadia Mono", Consolas, monospace
+    lineHeight: 1
+    fontWeight: 700
+  code:
+    fontFamily: Atkinson Hyperlegible Mono
     fontSize: 12px
+    lineHeight: 1
+    fontWeight: 700
+  tape-code:
+    fontFamily: Atkinson Hyperlegible Mono
+    fontSize: 15px
+    fontWeight: 750
+  canonical:
+    fontFamily: Atkinson Hyperlegible Mono
+    fontSize: 24px
+    lineHeight: 1.2
+    fontWeight: 700
+    letterSpacing: -0.03em
+  action:
+    fontFamily: Atkinson Hyperlegible Next
+    fontSize: 15px
+    lineHeight: 1.2
+    fontWeight: 700
 rounded:
-  control: 6px
-  panel: 12px
+  tape: 3px
+  field: 7px
+  key: 8px
+  notice: 10px
+  panel: 20px
 spacing:
-  unit: 4px
-  panel-padding: 16px
-  panel-width: 400px
+  key-gap: 6px
+  key-lip: 3px
+  stagger: 14px
+  panel-inset: 16px
+  viewport-gap: 12px
 ---
+
+# Etiket makinesi
 
 ## Overview
 
-Ürün, Türk haber görünümlü X hesaplarının manipülasyon örüntülerini belgeleyen yerel bir araştırma aracıdır.
-Arayüz yalnız iki yüzeyden oluşur: her gönderiye eklenen küçük **Yakala / Kenar** düğmeleri ve tıklayınca
-sağda açılan **kanıt paneli** (Shadow DOM). Persona, X'te gezinirken kod atayan araştırmacıdır; panelin tek
-işi bir gönderiyi kaybetmeden, 15 saniyenin altında kodlayıp kaydetmektir. Panel X'in üstünde durduğu için
-kendi sakin yüzeyini taşır ve X'in açık, loş ya da koyu temasından bağımsız okunur.
+Araştırmacı X'te bir gönderiye bakar, gördüğünü kodlar ve kanıt olarak saklar. Panel bu iş için yapılmış bir
+etiket makinesidir: alttan gelen bir klavye, üstünde yazdığını basan bir şerit. Kod kitabı klavyenin sıralarıdır;
+H rakamlarda, E, I ve Y harf sıralarında, hesap kategorileri alt sıranın kalanındadır. Kayıt, makineden çıkan etikettir.
+
+Ton tarafsızdır. Kodlar gönderide gözleneni adlandırır, hesap hakkında hüküm vermez. Şeridin başında her zaman
+"Bu gönderide gözlenen" yazar; hesap adı ve kategorisi şeritte değil, kaydın kimlik satırında durur.
 
 ## Colors
 
-- Panel `surface`, içteki gruplar `raised`, giriş alanları `sunken`. Yapı 1 px `border` ile kurulur; gölge
-  yalnız panelin sayfadan ayrılması içindir.
-- Tek vurgu `accent` (mühür kırmızısı): birincil "Kanıtı kaydet" düğmesi, seçili kod çipi, odak halkası.
-  X'in mavisiyle karışmaması için seçildi; ikinci bir marka rengi eklenmez.
-- `success` / `warning` / `danger` yalnız durum içindir: kayıt tamam, eksik kimlik, backend kapalı.
-- Metin üç tondadır: `text-primary` başlık ve değer, `text-secondary` etiket ve gövde, `text-tertiary`
-  açıklama ve zaman damgası. `text-tertiary` `surface` üstünde 5,4:1, `raised` üstünde 4,9:1; daha soluk gri kullanılmaz.
-- Seçili çipte metin `text-primary` kalır (`accent-soft` üstünde 12,8:1); `accent` yalnız kenar ve işarettir,
-  çünkü `accent-soft` üstünde küçük metin için 4,46:1 ile sınırın altında kalır.
+- Gövde soğuk mavi gridir ve X'in üç temasından da ayrılır. Kâğıt beyazı (`tape`) yalnız basılan ve yazılan şeylerde
+  kullanılır: şerit, etiket, yazı alanı, seçili seçenek.
+- Dört eksenin ve kategorinin birer rengi vardır. Renk ekseni tanıtır, önem ya da suç anlatmaz; kırmızı yoktur.
+- Seçim yalnız renkle anlatılmaz: seçili tuş aşağı iner, dolar ve köşesine onay işareti gelir.
+- `note` eksik bilgi ve hata içindir. Her zaman simge ve metinle birlikte kullanılır.
+
+## Themes
+
+Tema sayfanın arka planından okunur (`theme.ts`) ve panel açıkken de izlenir. Okunamayan sayfa açık sayılır.
+Yukarıdaki değerler açık temadır; loş ve siyah temada şunlar değişir:
+
+| Token | Loş ve siyah |
+|---|---|
+| body / body-low / rim | `#34434F` / `#26323C` / `#4C5E6C` |
+| groove / well | `#10181E` / `#2B3843` |
+| key / key-low / key-edge | `#50626F` / `#455764` / `#141D24` |
+| ink / soft | `#F2F7FA` / `#C3D1DB` |
+| tape | `#F6F4E8` |
+| axis-0 / axis-1 / axis-2 / axis-3 / axis-k (tuşlarda) | `#C0C5FF` / `#FFC88A` / `#86E6D8` / `#F5BBEE` / `#DBE6EE` |
+| on-axis | `#14202A` |
+| enter / enter-low / enter-edge / enter-ink | `#FBF8EA` / `#E4E0CB` / `#0D151B` / `#16232E` |
+| note / note-ink | `#4D3A24` / `#FFDDB0` |
+| focus / mark / mark-halo | `#FFFFFF` / `#FFFFFF` / `#0B1319` |
+
+Şerit ve etiket her temada kâğıttır; üstlerindeki eksen renkleri açık temanınkidir.
 
 ## Typography
 
-- `ui` her şey için; panel başlığı `title`. Düğme ve etiket cümle düzeninde, büyük harf yok.
-- `mono` kimlikler içindir: rest_id, gönderi kimliği, kanıt adı (`{account_id}-{seq}`) ve SHA-256 öneki,
-  `tabular-nums` ile.
-- Arayüz Türkçedir; kod etiketleri ve tanımlar `taxonomy.json`'dan gelir, panel hiçbir kelimeyi sabit yazmaz.
+Atkinson Hyperlegible, birbirine benzeyen harf ve rakamları (I, l, 1; O, 0) ayırmak için çizilmiştir; burada okunan
+şey çoğunlukla kimlik, kod ve özettir. Mono yalnız tuş harfi, kod, sayısal kimlik, kullanıcı adı çifti ve özet içindir.
+12 pikselin altına inilmez.
+
+Yazı tipleri pakete gömülüdür ve `FontFace` ile yüklenir (`fonts.ts`). X'in güvenlik politikası gölge kökteki
+`@font-face`'i engeller, dışarıya istek de yapılmaz. Lisans: `extension/src/assets/fonts/OFL.txt`.
 
 ## Layout
 
-- Panel sağ kenarda sabit, 400 px genişlik, ekran yüksekliği kadar; içerik kayar, başlık ve alt eylem çubuğu
-  sabit kalır. 480 px altında tam genişlik alt sayfa olur.
-- Sıra: gönderi özeti (yazar, kimlik durumu, zaman, metnin ilk satırları) → kimlik uyarısı (gerekirse elle
-  rest_id) → kategori → dört eksen halinde kod çipleri → not → etkileşim kutusu (algılandıysa) → eylemler.
-- Gönderi düğmeleri gönderinin sağ üstünde küçük bir şerittir (opaklık .82, üstüne gelince 1); X'in kendi
-  düğmelerinin (Abone ol, Grok, menü) soluna yerleşir. Uzun adda ya da dar pencerede ad satırının sonunu örtebilir.
-- Sorunlar ve hatalar kaydırılan formda değil, eylem çubuğunun hemen üstündeki sabit alanda görünür; ilk hatalı alan
-  odaklanır. Başlıkta aşama ve kod kitabı sürümü mono yazılır.
+- Panel altta ve ortadadır; gönderi üstte açık kalır. Gönderiyi örterse sayfa kayar, örtmezse yerinden oynamaz.
+- Sıralar gerçek klavyedeki gibi `stagger` kadar kayar. Not, boş kalan üç tuşun yerindedir; Vazgeç ile Kaydet, Esc ile
+  Enter'ın yerindedir.
+- Yer yetmeyince (899 pikselden dar ya da kısa ve dar pencere) eksenler tek tek gösterilir. Sekme adları sözcüktür,
+  Kaydet altta sabittir.
+- Tuşa sığmayan kod klavyenin altında, harfsiz ama aynı biçimde durur.
+- Gönderideki düğmeler avatarın altındaki boş sütundadır. Orada yer yoksa başlık satırının boşluğuna, o da yoksa
+  gönderinin altında kendi satırına geçer. Ad, saat, metin ve görselin üstüne hiçbir zaman gelmez (`placement.ts`).
 
 ## Elevation & Depth
 
-- Yalnız panelin kendisi gölgelidir (`0 12px 32px rgba(0,0,0,.45)`); içerideki hiçbir kart gölge taşımaz.
-- Panel açıkken sayfa karartılmaz: araştırmacı gönderiyi görmeye devam etmelidir.
+Derinlik tek kaynaktan gelir: tuşun altındaki `key-lip` kalınlığındaki kenar. Basınca tuş o kadar iner. Gövdenin
+gölgesi onu X'ten ayırır. Parlama, cam ve bulanıklık yoktur.
 
 ## Shapes
 
-- Panel `panel` (12 px), düğme, giriş ve çip `control` (6 px). Çipler dikdörtgendir, hap değil.
+Tuşlar ve alanlar yuvarlak köşeli, şerit ve etiket kesik kenarlıdır. Etiketin iki yanı tırtıklıdır. Gönderinin dört
+köşesindeki kırpma işaretleri ana görüntünün sınırını gösterir; çekimde panelle birlikte kaybolur.
 
 ## Components
 
-- **Kod çipi:** solda mono kod (`H2`), sağda etiket; seçilince `accent-soft` zemin + `accent` kenar ve işaret.
-  Tanım ve uluslararası karşılık üstüne gelince `title` ile, kod seçilince çipin altında görünür; ekran okuyucuya
-  `aria-describedby` ile bağlıdır. Grubun başında seçili kod sayısı durur.
-- **Kimlik rozeti:** `dom-anchor`/`profile-header` ise yeşil nokta + mono rest_id; yoksa sarı uyarı ve elle
-  giriş alanı ("Profil sayfasındaki takip düğmesinden ya da elle"). Kimlik tahmin edilmez.
-- **Kaydet düğmesi:** `accent` zemin, `accent-ink` metin; kayıtta "Kaydediliyor…" ve `aria-disabled` (çift gönderim yok, odak kaybolmaz).
-- **Durumlar:** yükleniyor (iskelet), backend kapalı (ne olduğu, neden, nasıl başlatılır + Yeniden dene),
-  reddedildi (backend'in gerekçesi), kimlik çelişiyor (onay düğmesi), gönderi sayfada değil, eklenti yenilendi, kaydedildi.
-- **Taslak:** yarım form gönderi başına saklanır; geri geldiğinde söylenir ve "Temizle" sunulur.
+- **Tuş:** yerel `checkbox` ya da `radio`nun etiketidir. Üstte klavyedeki harf, altında kod, yanında adı. Harf
+  `event.code`'dan eşlenir, tuşta kişinin kendi klavye düzenindeki harf yazar.
+- **Şerit:** kodları basıldıkları sırayla gösterir. Sığmayınca önce adlar düşer, sonra iki satıra geçer, telefonda kayar.
+- **Kimlik:** "Kimlik okundu" der ve kaynağını yazar. Doğrulama iddiası yoktur.
+- **Hata:** ne oldu, neden, ne yapmalı ve tek düğme. Form yerinde durur.
+- **Hareket:** basma 70 ms, şeride yeni kod 110 ms, panelin gelişi 180 ms. Hepsi `transition`'dır ve kesilebilir;
+  hiçbiri girdiyi bekletmez. Hareket azaltma açıkken hepsi kapanır, kaydırma anında olur.
 
 ## Do's and Don'ts
 
-- Yap: hata metnini ne oldu → neden → ne yapmalı sırasıyla yaz.
-- Yap: her etkileşimli öğede görünür odak halkası; Esc paneli kapatır, Ctrl+Enter kaydeder, odak panelde kalır.
-- Yapma: X'in sayfasına stil sızdırma; tüm CSS gölge kökünün içindedir.
-- Yapma: eksik kimliği, takipçi sayısını ya da hedef hesabı tahminle doldurma.
-
-## Signature
-
-**Kanıt mührü.** Kayıt tamamlanınca panelin altında mono yazıyla kanıt adı ve SHA-256'nın ilk 12 hanesi,
-ince `accent` çerçeveli bir damga gibi görünür (`1234567890123456789-0007 · sha256 3f9a1c…`). Araştırmacının
-her kaydın diske doğrulanarak yazıldığını gördüğü tek yer burasıdır; başka süs yoktur.
+- Yeni kodu `taxonomy.json`'a ekle; tuşu ve sırası oradan türer.
+- Şeride gözlem dışında bir şey basma; hesap adını kodların yanına koyma.
+- "Doğrulandı" sözcüğünü yalnız dosya özetinin diskle karşılaştırıldığı yerde kullan.
+- Kırmızı damga, "yakalandı", suç dosyası dili ya da güven puanı kullanma.
+- Gönderinin üstüne, çekimde gizlenmeyen hiçbir şey çizme; yeni katman `nit-panel` içinde yaşar.
