@@ -6,7 +6,7 @@ import { h, icon, type Child } from "./dom";
 import { buildKeyboard, CATEGORY_TAB, definitionOf } from "./keyboard";
 import { buildCaptureMeta, NO_ID, refreshed, type TypedId } from "./meta";
 import {
-  caution, cautions, closeAction, EDGE_LABEL, failureView, formActions, idField, panel, record, reportProblems,
+  caution, cautions, closeAction, EDGE_LABEL, failureView, formActions, idField, panel, record, repeatedEdge, reportProblems,
   RequestIds, restoredNotice, whileBusy, type IdField, type PostHooks,
 } from "./pieces";
 import { printedCode, Tape } from "./tape";
@@ -92,6 +92,7 @@ function label(extraction: Extraction, taxonomy: Taxonomy, meta: CaptureMeta, re
       "div",
       { class: "remarks" },
       coverage && caution(coverage),
+      result.earlier_edge_id !== null && repeatedEdge(result.earlier_edge_id),
       result.replayed && h("p", {}, "Bu kayıt önceki denemede yazılmıştı; ikinci bir kayıt açılmadı."),
       result.clock_suspect &&
         caution("Bilgisayarın saati gönderinin zamanından geride. Yakalama zamanı yanlış olabilir; saati düzeltip yeniden yakalayın."),

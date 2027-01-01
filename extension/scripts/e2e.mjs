@@ -540,6 +540,7 @@ if (dataDir) {
     await tab.keyboard.press("Control+Enter");
     await panel.getByText("Kanıt kaydedildi").waitFor({ timeout: 15000 });
     const name = (await panel.locator(".stamp .mono").first().innerText()).trim();
+    if (id === "p2") check("a capture says so too when its quote was recorded before", await panel.getByText("daha önce de kaydedilmişti (kenar #1)").isVisible());
     const withLabel = readPng(await tab.screenshot());
     await oursHidden(true);
     await tab.waitForTimeout(120);

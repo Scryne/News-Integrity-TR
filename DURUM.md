@@ -13,7 +13,7 @@
 Panel alttan açılan bir kodlama klavyesi oldu: `DESIGN.md`, ADR-033. Hiçbir işlev kaldırılmadı; backend, API ve dışa
 aktarma biçimleri değişmedi.
 
-- **Ölçüm:** backend pytest **150**, ruff temiz; eklenti tsc + **72** birim + derleme; uçtan uca **91** denetim
+- **Ölçüm:** backend pytest **152**, ruff temiz; eklenti tsc + **72** birim + derleme; uçtan uca **92** denetim
   (önce 35), X'inki gibi sıkı CSP altında; saklanan iki görüntü çıplak sayfayla piksel piksel aynı (dört yerleşim,
   üç tema). `npm audit` 0, `pip-audit` 0.
 - **Depodan çıkan:** Faz 0 deneme kodu, ham çıktıları ve ekran görüntüleri (gerçek X hesapları görünüyordu; bulgular

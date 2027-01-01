@@ -343,7 +343,7 @@ FastAPI, **bound to 127.0.0.1 only**, default port **8765**. No auth (localhost,
 |---|---|---|---|
 | `GET /healthz` | — | `{status, version, data_dir, phase, taxonomy_version}` | Extension pings this to distinguish "backend down" from other failures |
 | `GET /api/taxonomy` | — | `{version, groups: {H, E, I}, categories: [{key, label}], codes: [{code, group_prefix, label, description, international_equivalent}]}` | Feeds the overlay checkboxes + category select; `version` is the stamp source for `evidence.taxonomy_version` |
-| `POST /api/captures` | multipart: `meta` (JSON), `viewport` (PNG), `crop` (PNG, optional) | `201 {evidence_id, seq, screenshot_sha256, viewport_sha256, merged, clock_suspect, replayed}` | The main write path; see below. `409 identity_conflict` (ADR-032), `503` DB busy, `507` disk full |
+| `POST /api/captures` | multipart: `meta` (JSON), `viewport` (PNG), `crop` (PNG, optional) | `201 {evidence_id, seq, screenshot_sha256, viewport_sha256, merged, edge_id, earlier_edge_id, clock_suspect, replayed}` | The main write path; see below. `409 identity_conflict` (ADR-032), `503` DB busy, `507` disk full |
 | `POST /api/edges` | `{source: {rest_id, handle}, target: {rest_id?, handle}, edge_type, post_url, note?}` | `201 {edge_id, target_resolved, earlier_edge_id}` | Creates source (and target if rest_id present) accounts as needed. `earlier_edge_id`: first record of the same interaction on the same post, else null |
 | `GET /api/accounts` | `?handle=` optional filter | list | Lookup, incl. match against handle_history |
 | `GET /api/accounts/{account_id}` | — | account + handle_history | |

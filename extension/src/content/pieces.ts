@@ -137,6 +137,9 @@ export function idField(
   return { input, node: h("div", { class: "field id" }, h("label", { for: id }, ...label), input, known) };
 }
 
+export const repeatedEdge = (earlier: number): HTMLElement =>
+  caution(`Aynı etkileşim daha önce de kaydedilmişti (kenar #${earlier}). İkisi de saklandı.`);
+
 // --- problems and failures ------------------------------------------------------------
 
 function problemList(problems: Problem[]): HTMLElement {

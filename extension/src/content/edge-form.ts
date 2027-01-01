@@ -5,7 +5,7 @@ import { send } from "./client";
 import { h } from "./dom";
 import { buildEdgeBody, NO_ID, type Field, type TypedId } from "./meta";
 import {
-  caution, cautions, closeAction, EDGE_LABEL, failureView, formActions, idField, panel, record, reportProblems, RequestIds,
+  caution, cautions, closeAction, EDGE_LABEL, failureView, formActions, idField, panel, record, reportProblems, repeatedEdge, RequestIds,
   restoredNotice, whileBusy, type PostHooks,
 } from "./pieces";
 import { edgeTape } from "./tape";
@@ -161,7 +161,7 @@ function show(extraction: Extraction, postId: string, author: string, hooks: Pos
         ),
         h(
           "div", { class: "remarks" },
-          response.earlier_edge_id !== null && caution(`Aynı etkileşim daha önce de kaydedilmişti (kenar #${response.earlier_edge_id}). İkisi de saklandı.`),
+          response.earlier_edge_id !== null && repeatedEdge(response.earlier_edge_id),
           h("p", {}, response.target_resolved ? "Hedef hesap kimliğiyle bağlandı." : "Hedef kimliği bilinmiyor; kullanıcı adıyla saklandı."),
         ),
       ),

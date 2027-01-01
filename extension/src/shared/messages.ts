@@ -96,6 +96,8 @@ export type CaptureResponse =
       coverage: Coverage;
       clock_suspect: boolean;
       replayed: boolean;
+      /** First record of the same interaction on the same post, when the saved edge repeats one. */
+      earlier_edge_id: number | null;
     }
   | Failure;
 

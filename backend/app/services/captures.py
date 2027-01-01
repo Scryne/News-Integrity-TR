@@ -72,6 +72,7 @@ class CaptureResult:
     crop_failed: bool
     merged: bool
     edge_id: int | None
+    earlier_edge_id: int | None
     # captured_at is earlier than the post itself: this machine's clock is wrong.
     clock_suspect: bool
 
@@ -207,6 +208,7 @@ def create_capture(
             accounts.record_handle(session, rest_id, new_handle, now, evidence.id)
 
         edge_id: int | None = None
+        earlier_edge_id: int | None = None
         if meta.edge is not None:
             edge = edges.create_edge(
                 session,
@@ -222,6 +224,7 @@ def create_capture(
                 source_already_observed=True,
             )
             edge_id = edge.id
+            earlier_edge_id = edges.earlier_edge_id(session, edge)
 
         sidecar = {
             "evidence_id": evidence.id,
@@ -283,5 +286,6 @@ def create_capture(
         crop_failed=crop_failed,
         merged=merged,
         edge_id=edge_id,
+        earlier_edge_id=earlier_edge_id,
         clock_suspect=_clock_suspect(meta.posted_at, now),
     )

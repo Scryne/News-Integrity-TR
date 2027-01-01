@@ -65,7 +65,8 @@ A different backend port: `NIT_BACKEND=http://127.0.0.1:<port> npm run build` (l
 - **Kanıtı kaydet** (Ctrl+Enter) finds the same post again, scrolls it clear of X's sticky bars, hides the
   panel and buttons, takes the screenshot and saves. If the row now holds another post, nothing is saved. The printed label shows the evidence name `{account_id}-{seq}` and the full hash.
 - A quote or reply detected on the post can be saved as an edge in the same action. **Kenar** records an
-  interaction on its own (quote, reply, repost, or a manual mention).
+  interaction on its own (quote, reply, repost, or a manual mention). If the same one is already on record the
+  label names the first; both are kept.
 - Backend down: the panel says so and keeps everything you typed; start the backend and press **Yeniden dene**.
   A retry after a lost answer returns the record already written, not a second one.
 - An unfinished form (capture or edge) is kept per post until you save it or reload the page.
@@ -112,9 +113,9 @@ S3 keys) keep the automated path ready for non-X URLs and for the day archive.or
 ## 7. Tests
 
 ```bash
-cd backend && .venv/Scripts/python.exe -m pytest -q          # 150 tests; `-m ruff check .` for lint
+cd backend && .venv/Scripts/python.exe -m pytest -q          # 152 tests; `-m ruff check .` for lint
 cd extension && npm run check                                # typecheck + 72 unit tests + build into build-check/ (dist/ untouched)
-cd extension && npm run e2e                                  # 91 checks in a real Edge/Chrome; add `-- --headless` for Playwright's Chromium
+cd extension && npm run e2e                                  # 92 checks in a real Edge/Chrome; add `-- --headless` for Playwright's Chromium
 ```
 
 `npm run e2e` starts its own backend on a free port with a temporary data folder and serves x.com from a

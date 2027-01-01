@@ -14,6 +14,8 @@ was cut off are set aside → archive worker thread
 from __future__ import annotations
 
 import logging
+import os
+import socket
 import sys
 from contextlib import asynccontextmanager
 
@@ -148,6 +150,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     return app
 
 
+def port_is_free(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        if os.name != "nt":  # there a just-closed port would look taken
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind((BIND_HOST, port))
+        except OSError:
+            return False
+    return True
+
+
 def main() -> None:
     import uvicorn
 
@@ -164,6 +177,14 @@ def main() -> None:
     try:
         probe.acquire()
         probe.release()
+        if not port_is_free(settings.port):
+            print(
+                f"{settings.port} numaralı port başka bir programda. O programı kapatın ya da "
+                "backend/.env içinde NIT_PORT'u değiştirip eklentiyi aynı portla yeniden derleyin "
+                f"(NIT_BACKEND=http://{BIND_HOST}:<port> npm run build).",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
         # ADR-014: loopback only; host is not configurable.
         uvicorn.run(create_app(settings), host=BIND_HOST, port=settings.port)
     except (DataDirBusy, MigrationError) as exc:

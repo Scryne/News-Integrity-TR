@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import socket
 
 from sqlalchemy import func, select
 
+from app.main import port_is_free
 from app.models import ArchiveJob, Edge, Evidence
 
 from .conftest import AUTHOR, AUTHOR_ID, capture, meta
@@ -64,6 +66,23 @@ def test_the_same_interaction_again_names_the_earlier_edge(client):
     assert post(edge_type="reply")["earlier_edge_id"] is None
     assert post(target={"handle": "baskahesap"})["earlier_edge_id"] is None
     assert post(post_url=f"https://x.com/{AUTHOR}/status/1811111111111111112")["earlier_edge_id"] is None
+
+
+def test_a_capture_names_the_edge_recorded_before(client):
+    quote = {"edge_type": "quote", "target_handle": "kaynakhesap"}
+    first = capture(client, meta(edge=quote)).json()
+    assert first["edge_id"] is not None and first["earlier_edge_id"] is None
+    assert capture(client, meta(edge=quote)).json()["earlier_edge_id"] == first["edge_id"]
+    assert capture(client).json()["earlier_edge_id"] is None
+
+
+def test_a_port_in_use_is_noticed():
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        port = taken.getsockname()[1]
+        assert port_is_free(port) is False
+    assert port_is_free(port) is True
 
 
 def test_bulk_archive_creates_pending_rows_and_jobs(client):
