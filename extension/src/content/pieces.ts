@@ -49,7 +49,7 @@ function shortTime(iso: string | null): string {
 }
 
 /** Whose post this record is about. Kept apart from the codes, which are about the post. */
-export function record(extraction: Extraction, ...more: Child[]): HTMLElement {
+export function record(extraction: Extraction, codebook = "", ...more: Child[]): HTMLElement {
   const { permalink, text } = extraction;
   const shown = text ?? "(metin yok ya da yalnız medya)";
   return h(
@@ -58,7 +58,7 @@ export function record(extraction: Extraction, ...more: Child[]): HTMLElement {
     h("span", { class: "handle" }, permalink ? `@${permalink.handle}` : "@?"),
     h("span", {}, shortTime(permalink?.postedAt ?? null)),
     h("p", { class: "text", title: shown }, shown),
-    permalink && h("span", { class: "mono" }, `gönderi ${permalink.postId}`),
+    h("span", { class: "mono" }, [permalink && `gönderi ${permalink.postId}`, codebook].filter(Boolean).join(" · ")),
     ...more,
   );
 }

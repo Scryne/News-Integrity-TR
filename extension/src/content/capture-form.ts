@@ -80,7 +80,7 @@ function label(extraction: Extraction, taxonomy: Taxonomy, meta: CaptureMeta, re
     h("p", { class: "stamp-title" }, result.merged ? "Bekleyen kayıt tamamlandı" : "Kanıt kaydedildi"),
     h("p", { class: "mono canonical" }, result.canonical_name.replace(/\.png$/, "")),
     h("p", { class: "mono hash" }, `sha256 ${result.screenshot_sha256}`),
-    record({ ...extraction, text: meta.post_text }, h("span", {}, `Hesap kategorisi: ${category}`)),
+    record({ ...extraction, text: meta.post_text }, "", h("span", {}, `Hesap kategorisi: ${category}`)),
     h(
       "div",
       { class: "recorded" },
@@ -200,7 +200,7 @@ export function openCaptureOverlay(opened: Extraction, hooks: CaptureHooks): voi
       tape: [tape.track],
       aside: [explain()],
       info: [
-        record(opened, h("span", { class: "mono" }, [phase && `aşama ${phase}`, `kod kitabı ${taxonomy.version}`].filter(Boolean).join(" · "))),
+        record(opened, [phase && `aşama ${phase}`, `kod kitabı ${taxonomy.version}`].filter(Boolean).join(" · ")),
         h("div", { class: "facts" }, identityBlock(opened, author), edgeBox),
         ...cautions(opened),
         notice && h("p", { class: "notice plain", role: "status" }, notice),

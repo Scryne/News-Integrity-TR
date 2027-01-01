@@ -163,6 +163,7 @@ export class Panel {
   /** A definition longer than its place can be scrolled from the keyboard too. */
   private measureAside(): void {
     const long = this.aside.scrollHeight > this.aside.clientHeight + 1;
+    this.aside.classList.toggle("long", long);
     if (long) this.aside.tabIndex = 0;
     else this.aside.removeAttribute("tabindex");
   }

@@ -133,6 +133,7 @@ Yazı tipleri pakete gömülüdür ve `FontFace` ile yüklenir (`fonts.ts`). X'i
 ## Layout
 
 - Panel altta ve ortadadır; gönderi üstte açık kalır. Gönderiyi örterse sayfa kayar, örtmezse yerinden oynamaz.
+- Panel pencerenin altına oturur; altında sayfadan artık görünmez.
 - Sıralar gerçek klavyedeki gibi `stagger` kadar kayar. Not, boş kalan üç tuşun yerindedir; Vazgeç ile Kaydet, Esc ile
   Enter'ın yerindedir.
 - Yer yetmeyince (899 pikselden dar ya da kısa ve dar pencere) eksenler tek tek gösterilir. Sekme adları sözcüktür,
@@ -155,7 +156,11 @@ köşesindeki kırpma işaretleri ana görüntünün sınırını gösterir; çe
 
 - **Tuş:** yerel `checkbox` ya da `radio`nun etiketidir. Üstte klavyedeki harf, altında kod, yanında adı. Harf
   `event.code`'dan eşlenir, tuşta kişinin kendi klavye düzenindeki harf yazar.
-- **Şerit:** kodları basıldıkları sırayla gösterir. Sığmayınca önce adlar düşer, sonra iki satıra geçer, telefonda kayar.
+- **Şerit:** kodları basıldıkları sırayla gösterir. Sığmayınca önce adlar düşer, sonra iki satıra
+  geçer (o zaman bölme çizgisi yoktur), en son kayar ve baştaki kodlar solar.
+- **Onay işareti:** tuşun sağ üst köşesi her tuşta ona ayrılmıştır; seçmek hiçbir adı kaydırmaz.
+- **Tanım:** son basılan kodun tanımı kaydırmadan okunur. Çok kısa pencerede kayar; son satırı solar, Tab'la ulaşılır,
+  çubuğu panelin renklerindedir.
 - **Kimlik:** "Kimlik okundu" der ve kaynağını yazar. Doğrulama iddiası yoktur.
 - **Hata:** ne oldu, neden, ne yapmalı ve tek düğme. Form yerinde durur.
 - **Hareket:** basma 70 ms, şeride yeni kod 110 ms, panelin gelişi 180 ms. Hepsi `transition`'dır ve kesilebilir;

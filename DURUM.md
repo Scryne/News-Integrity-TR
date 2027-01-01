@@ -15,7 +15,7 @@ Gün 7 saha turu. Bundan sonra bulunan "v2 fikirleri"ne girer.
 Panel alttan açılan bir kodlama klavyesi oldu: `DESIGN.md`, ADR-033. 128 işlevin yeni yeri ve nasıl sınandığı:
 `docs/arayuz-islev-envanteri.md`. Backend, API ve dışa aktarma biçimleri değişmedi.
 
-- **Ölçüm:** eklenti tsc + **72** birim + derleme; uçtan uca **82** denetim (önce 35), X'inki gibi sıkı CSP altında;
+- **Ölçüm:** eklenti tsc + **72** birim + derleme; uçtan uca **88** denetim (önce 35), X'inki gibi sıkı CSP altında;
   saklanan iki görüntü çıplak sayfayla piksel piksel aynı (dört yerleşim, üç tema).
 - **Yapılmadı:** canlı x.com'da deneme, gerçek telefonda deneme, README kareleri.
 

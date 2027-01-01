@@ -406,6 +406,33 @@ await strip("p1", "Yakala").click();
 await panel.getByRole("button", { name: "Temizle" }).click();
 check("clearing empties the keys too", (await codesPressed()) === "");
 
+// --- choosing moves no word, nothing is cut, the panel sits on the window's edge ---------------------------
+const wordsOfKeys = () => tab.evaluate(() => [...document.querySelector("nit-panel").shadowRoot.querySelectorAll(".key")].map((key) => {
+  const k = key.getBoundingClientRect(), range = document.createRange(), tick = key.querySelector(":scope > .icon").getBoundingClientRect();
+  range.selectNodeContents(key.querySelector(".name"));
+  const rects = [...range.getClientRects()].filter((r) => r.width);
+  return {
+    places: rects.map((r) => [r.left - k.left, r.top - k.top, r.width].map(Math.round).join()).join(" "),
+    cut: k.width > 0 && rects.some((r) => r.top < k.top - 1 || r.bottom > k.bottom + 1 || r.right > k.right + 1),
+    under: tick.width > 0 && rects.some((r) => r.right + 3 > tick.left && r.left < tick.right && r.top + 2 < tick.bottom && r.bottom > tick.top),
+  };
+}));
+for (const [width, height] of [[1440, 900], [1366, 650], [1152, 720], [1024, 768], [390, 844], [320, 640]]) {
+  await tab.setViewportSize({ width, height });
+  await tab.waitForTimeout(350);
+  if (width < 900) await panel.locator('.tabs [data-for="H"]').click();
+  const before = await wordsOfKeys();
+  for (const key of "12345678") await tab.keyboard.press(key);
+  await tab.waitForTimeout(200);
+  const after = await wordsOfKeys();
+  const bad = after.filter((k, i) => k.cut || k.under || k.places !== before[i].places).length;
+  const fits = await panel.locator(".panel").evaluate((el) => el.scrollWidth <= el.clientWidth && Math.round(el.getBoundingClientRect().bottom) === innerHeight);
+  check(`choosing a key moves and cuts no name, and the panel sits flush at ${width}×${height}`, bad === 0 && fits, `${bad} names`);
+  for (const key of "12345678") await tab.keyboard.press(key);
+}
+await tab.setViewportSize({ width: 1280, height: 800 });
+await tab.waitForTimeout(300);
+
 // --- theme while open, and what the CSP leaves us --------------------------------------------------------
 const shownTheme = () => tab.evaluate(() => [document.querySelector("nit-panel").dataset.theme, document.querySelector("nit-strip").dataset.theme].join());
 for (const theme of ["dim", "black", "light"]) {

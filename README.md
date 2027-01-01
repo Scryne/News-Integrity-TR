@@ -103,7 +103,7 @@ S3 keys) keep the automated path ready for non-X URLs and for the day archive.or
 ```bash
 cd backend && .venv/Scripts/python.exe -m pytest -q          # 149 tests; `-m ruff check .` for lint
 cd extension && npm run check                                # typecheck + 72 unit tests + build into build-check/ (dist/ untouched)
-cd extension && npm run e2e                                  # 82 checks in a real Edge/Chrome; add `-- --headless` for Playwright's Chromium
+cd extension && npm run e2e                                  # 88 checks in a real Edge/Chrome; add `-- --headless` for Playwright's Chromium
 ```
 
 `npm run e2e` starts its own backend on a free port with a temporary data folder and serves x.com from a
